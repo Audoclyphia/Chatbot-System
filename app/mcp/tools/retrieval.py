@@ -3,12 +3,12 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List
 
-from app.core.config import Settings
+from app.core.config import get_settings
 
 class KG_tools:
     def get_all_nodes() -> Dict[str, Any]:
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             nodes = kg.get_all_nodes_uri()
             return {
                 "status": "pass",
@@ -20,7 +20,7 @@ class KG_tools:
     
     def get_node_details(node_uris: List[str]) -> Dict[str, Any]:
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             result = kg.kg.query(
                 """
                 MATCH (n) WHERE n.uri IN $uris
@@ -59,7 +59,7 @@ class KG_tools:
     
     def get_node_code_details(node_uris: List[str]) -> Dict[str, Any]:
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             result = kg.kg.query(
                 """
                 MATCH (n) WHERE n.uri IN $uris
@@ -96,9 +96,9 @@ class KG_tools:
     
     def kg_vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
         try:
-            model = Settings.get_embed_model()
+            model = get_settings().get_embed_model()
             vector = model.encode(query_text) 
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
 
             result = kg.kg.query( 
                 """
@@ -162,7 +162,7 @@ class KG_tools:
     
     def get_related_nodes(node_uri: str, relation_type: str = None) -> Dict[str, Any]:
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             related = kg.get_all_related_nodes(node_uri, relation_type)
             
             return {

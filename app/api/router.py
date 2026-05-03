@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from routes import chat, health, projects, sessions
+from app.api.routes import chat, health, projects, sessions
 
 app = FastAPI()
 

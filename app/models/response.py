@@ -2,12 +2,17 @@ from pydantic import BaseModel
 from typing import List, Dict
 
 class Response(BaseModel):
-    chunks: List[str]
+    chunks: List[ChunkStream]
     session_id: str
     project_id: str
     user_id: str
+    chat_response: str
 
 
 class Chunk(BaseModel):
     text: str
     metadata: Dict
+
+class ChunkStream(BaseModel):
+    chunks: str
+    type: str

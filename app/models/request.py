@@ -5,3 +5,4 @@ class ChatRequest(BaseModel):
     user_id: str
     project_id: str
     session_id: str
+    think: bool

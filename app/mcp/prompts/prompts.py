@@ -1,6 +1,6 @@
-from mcp import Prompt
 from app.mcp.prompts.guardrail_prompt import GUARDRAIL_PROMPT
 from app.mcp.prompts.system_prompt import SYSTEM_PROMPT
+from typing import List
 
 
 def register(mcp):
@@ -14,5 +14,5 @@ def register(mcp):
         return SYSTEM_PROMPT(kg_context=kg_context, query=query)
 
     @mcp.prompt()
-    def context_prompt() -> str:
-        return
+    def context_prompt(nodes: List[dict]) -> str:
+        return 

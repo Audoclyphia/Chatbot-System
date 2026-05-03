@@ -1,7 +1,7 @@
 import os
 import json
 import time
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Iterator
 
 from openai import OpenAI
 
@@ -207,6 +207,80 @@ class OpenRouter(LLMBase):
 
                 msg = str(e)
                 if "402" in msg or "Payment Required" in msg:
+                    continue
+                else:
+                    raise
+
+        if last_exc:
+            raise last_exc
+        raise RuntimeError("OpenRouter: no models configured or all models failed")
+
+    # ------------------------------------------------------------------ #
+    #  Streaming call                                                      #
+    # ------------------------------------------------------------------ #
+
+    def stream(self, prompt: str) -> Iterator[str]:
+        """Stream the LLM response token-by-token.
+
+        Yields each non-empty text delta as it arrives from the API.
+        Mirrors the model-fallback and stats-tracking behaviour of call().
+
+        Args:
+            prompt: The full prompt string to send.
+
+        Yields:
+            str: Individual text chunks (deltas) from the model.
+
+        Raises:
+            The last exception if all models fail with a non-402 error.
+        """
+        last_exc = None
+
+        for model in self.model_list:
+            t0 = time.time()
+            # Estimate prompt tokens upfront (streaming has no usage block mid-stream)
+            prompt_tokens = self._count_tokens(model, prompt)
+            completion_tokens = 0
+
+            try:
+                with self._client.chat.completions.stream(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=self.max_tokens,
+                    temperature=self.temperature,
+                ) as stream_ctx:
+                    for chunk in stream_ctx:
+                        delta = chunk.choices[0].delta.content if chunk.choices else None
+                        if delta:
+                            completion_tokens += self._count_tokens(model, delta)
+                            yield delta
+
+                latency_ms = int((time.time() - t0) * 1000)
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=latency_ms,
+                    success=True,
+                )
+                # Successful model — stop trying fallbacks
+                return
+
+            except Exception as e:
+                last_exc = e
+                latency_ms = int((time.time() - t0) * 1000)
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=None,
+                    latency_ms=latency_ms,
+                    success=False,
+                    error=str(e),
+                )
+
+                msg = str(e)
+                if "402" in msg or "Payment Required" in msg:
+                    # Try next model in the fallback list
                     continue
                 else:
                     raise

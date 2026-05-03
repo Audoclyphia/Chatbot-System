@@ -1,5 +1,5 @@
 from typing import Dict, Any
-from core.config import Settings
+from app.core.config import Settings
 
 def register(mcp):
     @mcp.tool()

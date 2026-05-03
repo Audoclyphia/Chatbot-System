@@ -1,11 +1,11 @@
 from typing import Any, Dict, List
-from app.core.config import Settings
+from app.core.config import get_settings
 
 class ClusterTools:
     def get_all_clusters() -> Dict[str, Any]:
         """Fetch all cluster nodes and their members."""
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             result = kg.kg.query(
                 """
                 MATCH (c:KGNode {kind: 'CLUSTER'})
@@ -40,7 +40,7 @@ class ClusterTools:
         average pairwise similarity of member embeddings.
         """
         try:
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             members = kg.kg.query(
                 """
                 MATCH (m:KGNode)-[:BELONGS_TO]->(c:KGNode {uri: $uri})
@@ -80,9 +80,9 @@ class ClusterTools:
         Compare against flat search to measure cluster utility.
         """
         try:
-            model = Settings.get_embedding_model()
+            model = get_settings().get_embed_model()
             query_vec = model.encode(query_text)
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             
             # Stage 1: Find relevant clusters (increased to 5 for better coverage)
             cluster_results = kg.kg.query(
@@ -150,9 +150,9 @@ class ClusterTools:
         Alpha controls cluster vs global search weight (0=global only, 1=cluster only).
         """
         try:
-            model = Settings.get_embedding_model()
+            model = get_settings().get_embed_model()
             query_vec = model.encode(query_text)
-            kg = Settings.get_knowledge_graph()
+            kg = get_settings().get_knowledge_graph()
             
             # Find top clusters
             cluster_results = kg.kg.query(
