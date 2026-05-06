@@ -110,8 +110,6 @@ class ChatService:
             else:
                 context_message = await mcp.call_tool("format_kg_context", {"nodes": final_nodes})
                 kg_context: str = context_message.get("kg_context", "")
-            # from app.mcp.prompts.context_prompt import format_kg_context
-            # kg_context: str = format_kg_context(final_nodes)
 
             # ── Step 7: Prompt Build ───────────────────────────────────────
             full_query = f"{history_block}\n\n### CURRENT QUESTION:\n{request.query}" if history_block else retrieval_query
