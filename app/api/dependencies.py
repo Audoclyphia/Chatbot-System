@@ -1,7 +1,9 @@
 from fastapi import Depends
 from app.services.chat import ChatService
-from app.main import mcp_client
+from app.services.mcp_client import MCPClient
 from app.services.session import SessionService
+
+mcp_client = MCPClient()
 
 def get_chat_service():
     return ChatService()

@@ -1,10 +1,8 @@
 import os
 from fastapi import FastAPI
-from app.api.router import router
 from contextlib import asynccontextmanager
-from app.services.mcp_client import MCPClient
-
-mcp_client = MCPClient()
+from app.api.router import router
+from app.api.dependencies import mcp_client
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -17,3 +15,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(router)
+
+@app.get("/")
+async def root():
+    return {"status": "Chatbot API is running", "docs": "/stream"}
