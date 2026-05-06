@@ -1,6 +1,10 @@
 from pydantic import BaseModel
 from typing import List, Dict
 
+class ChunkStream(BaseModel):
+    chunks: str
+    type: str
+
 class Response(BaseModel):
     chunks: List[ChunkStream]
     session_id: str
@@ -12,7 +16,3 @@ class Response(BaseModel):
 class Chunk(BaseModel):
     text: str
     metadata: Dict
-
-class ChunkStream(BaseModel):
-    chunks: str
-    type: str

@@ -1,13 +1,15 @@
 from typing import Dict, Any
-from app.core.config import Settings
+
+from app.core.config import get_settings
 
 def register(mcp):
     @mcp.tool()
     def vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
         try:
-            model = Settings.get_embed_model()
+            settings = get_settings()
+            model = settings.get_embed_model()
             vector = model.encode(query_text) 
-            kg = Settings.get_knowledge_graph()
+            kg = settings.get_knowledge_graph()
 
             result = kg.kg.query( 
                 """

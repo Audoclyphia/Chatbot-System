@@ -1,6 +1,7 @@
 # import asyncio
 # import sys
 # import os
+import json
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.sse import sse_client
@@ -34,15 +35,26 @@ class MCPClient:
         return [
             {
                 "name": tool.name,
-                "description": tool.description,
-                "args_schema": tool.args_schema
+                "description": tool.description
             }
             for tool in result.tools
         ]
 
     async def call_tool(self, name: str, arguments: dict[str, Any] = {}):
+        """Call an MCP tool and return its result as a plain Python dict.
+
+        The MCP SDK wraps tool results in TextContent objects whose `.text`
+        field contains a JSON string.  We parse that here so callers always
+        receive a plain dict they can do `.get()` on.
+        """
         result = await self.session.call_tool(name=name, arguments=arguments)
-        return result.content
+        if not result.content:
+            return {"status": "fail", "error": f"Tool '{name}' returned no content."}
+        raw = result.content[0].text
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, AttributeError):
+            return {"raw": raw}
 
     # prompts
     async def list_prompts(self):

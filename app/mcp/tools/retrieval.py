@@ -1,7 +1,7 @@
 import json
 import os
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Union
 
 from app.core.config import get_settings
 
@@ -160,25 +160,39 @@ class KG_tools:
             "relevant_count": len(relevant),
         }
     
-    def get_related_nodes(node_uri: str, relation_type: str = None) -> Dict[str, Any]:
+    def get_related_nodes(
+        nodes_uri: Union[str, List[str]],
+        relation_types: Optional[Union[str, List[str]]] = None,
+        repo_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         try:
             kg = get_settings().get_knowledge_graph()
-            related = kg.get_all_related_nodes(node_uri, relation_type)
-            
-            return {
-                "status": "pass",
-                "source_uri": node_uri,
-                "relation_type": relation_type or "ALL",
-                "count": len(related),
-                "related_nodes": [
+            if isinstance(nodes_uri, str):
+                nodes_uri = [nodes_uri]
+            if isinstance(relation_types, str):
+                relation_types = [relation_types]
+
+            related = kg.get_related_nodes_batch(nodes_uri, relation_types, repo_id)
+            related_nodes = {
+                uri: [
                     {
                         "uri": node.uri,
                         "name": node.name,
-                        "kind": node.kind.value if hasattr(node.kind, 'value') else str(node.kind),
-                        "summary": node.summary.purpose if node.summary else None
+                        "kind": node.kind.value if hasattr(node.kind, "value") else str(node.kind),
+                        "summary": node.summary.purpose if node.summary else None,
                     }
-                    for node in related
+                    for node in nodes
                 ]
+                for uri, nodes in related.items()
+            }
+            total_related = sum(len(nodes) for nodes in related.values())
+            
+            return {
+                "status": "pass",
+                "source_uri": nodes_uri,
+                "relation_type": relation_types or "ALL",
+                "count": total_related,
+                "related_nodes": related_nodes,
             }
         except Exception as e:
             return {"status": "fail", "error": str(e)}
@@ -234,12 +248,15 @@ def register(mcp):
         return KG_tools.evaluate_retrieval(query, retrieved_uris, relevant_uris)
 
     @mcp.tool()
-    def get_related_nodes(node_uri: str, relation_type: str = None) -> Dict[str, Any]:
+    def get_related_nodes(
+        node_uris: Union[str, List[str]],
+        relation_types: Optional[Union[str, List[str]]] = None,
+    ) -> Dict[str, Any]:
         """
         Get nodes related to a given node via graph relationships.
         
         Args:
-            node_uri: The URI of the node to find relations for
-            relation_type: Optional specific relation type (CONTAINS, USES, DEPENDS, INHERITS, BELONGS_TO, IMPLEMENTS)
+            node_uris: One URI or a list of URIs to find relations for
+            relation_types: Optional relation types (CONTAINS, USES, DEPENDS, INHERITS, BELONGS_TO, IMPLEMENTS)
         """
-        return KG_tools.get_related_nodes(node_uri, relation_type)
+        return KG_tools.get_related_nodes(node_uris, relation_types)
