@@ -18,18 +18,18 @@ class KG_tools:
         except Exception as e:
             return {"status": "fail", "error": str(e)}    
     
-    def get_node_details(node_uris: List[str]) -> Dict[str, Any]:
+    def get_node_details(node_uris: List[str], repo_id: Optional[str] = None) -> Dict[str, Any]:
         try:
             kg = get_settings().get_knowledge_graph()
             result = kg.kg.query(
                 """
-                MATCH (n) WHERE n.uri IN $uris
+                MATCH (n) WHERE n.repo_id = $repo_id AND n.uri IN $uris
                 RETURN n.uri AS uri, n.name AS name, n.kind AS kind,
                        n.file_path AS file_path,
                        n.summary_purpose AS summary_purpose,
                        n.summary_feature_domain AS summary_feature_domain
                 """,
-                params={"uris": node_uris},
+                params={"uris": node_uris, "repo_id": repo_id},
             )
             if not result:
                 return {"status": "fail", "error": f"No nodes found for: {node_uris}"}
@@ -57,17 +57,17 @@ class KG_tools:
         except Exception as e:
             return {"status": "fail", "error": str(e)}
     
-    def get_node_code_details(node_uris: List[str]) -> Dict[str, Any]:
+    def get_node_code_details(node_uris: List[str], repo_id: Optional[str] = None) -> Dict[str, Any]:
         try:
             kg = get_settings().get_knowledge_graph()
             result = kg.kg.query(
                 """
-                MATCH (n) WHERE n.uri IN $uris
+                MATCH (n) WHERE n.repo_id = $repo_id AND n.uri IN $uris
                 RETURN n.uri AS uri, n.name AS name, n.kind AS kind,
                        n.file_path AS file_path,
                        n.code_snippet AS code_snippet
                 """,
-                params={"uris": node_uris},
+                params={"uris": node_uris, "repo_id": repo_id},
             )
             if not result:
                 return {"status": "fail", "error": f"No nodes found for: {node_uris}"}
@@ -91,33 +91,6 @@ class KG_tools:
             if missing_uris:
                 response["missing_uris"] = missing_uris
             return response
-        except Exception as e:
-            return {"status": "fail", "error": str(e)}
-    
-    def kg_vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
-        try:
-            model = get_settings().get_embed_model()
-            vector = model.encode(query_text) 
-            kg = get_settings().get_knowledge_graph()
-
-            result = kg.kg.query( 
-                """
-                CALL db.index.vector.queryNodes('kg_text_embedding_vector_idx', $topK, $vec)
-                YIELD node, score
-                RETURN node.uri AS uri, node.name AS name, score, node.summary_purpose AS summary
-                ORDER BY score DESC
-                """,
-                params={"topK": top_k, "vec": vector},
-            )
-            return {
-                "status": "pass",
-                "query": query_text,
-                "count": len(result),
-                "results": [
-                    {"uri": r["uri"], "name": r["name"], "score": round(r["score"], 4), "summary": r["summary"]}
-                    for r in result[:top_k]
-                ],
-            }
         except Exception as e:
             return {"status": "fail", "error": str(e)}
       
@@ -226,14 +199,6 @@ def register(mcp):
             node_uris: A list of URIs of the nodes to retrieve.
         """
         return KG_tools.get_node_code_details(node_uris)
-
-    @mcp.tool()
-    def kg_vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
-        """
-        Vector similarity search against kg_text_embedding_vector_idx.
-        Tests: Neo4j vector index created by _create_vector_index().
-        """
-        return KG_tools.kg_vector_search(query_text, top_k)
         
     @mcp.tool()
     def evaluate_retrieval(query: str, retrieved_uris: List[str], relevant_uris: List[str]) -> Dict[str, Any]:

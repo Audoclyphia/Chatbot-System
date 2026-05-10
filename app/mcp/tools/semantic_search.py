@@ -4,7 +4,7 @@ from app.core.config import get_settings
 
 def register(mcp):
     @mcp.tool()
-    def vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
+    def vector_search(query_text: str, top_k: int = 5, repo_id: str = None) -> Dict[str, Any]:
         try:
             settings = get_settings()
             model = settings.get_embed_model()
@@ -15,10 +15,11 @@ def register(mcp):
                 """
                 CALL db.index.vector.queryNodes('kg_text_embedding_vector_idx', $topK, $vec)
                 YIELD node, score
+                WHERE node.repo_id = $repo_id
                 RETURN node.uri AS uri, node.name AS name, score, node.summary_purpose AS summary
                 ORDER BY score DESC
                 """,
-                params={"topK": top_k, "vec": vector},
+                params={"topK": top_k, "vec": vector, "repo_id": repo_id},
             )
             return {
                 "status": "pass",

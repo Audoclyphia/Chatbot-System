@@ -11,8 +11,3 @@ class Response(BaseModel):
     project_id: str
     user_id: str
     chat_response: str
-
-
-class Chunk(BaseModel):
-    text: str
-    metadata: Dict

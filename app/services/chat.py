@@ -51,37 +51,40 @@ class ChatService:
         """
         try:
             # ── Step 0: Session History ────────────────────────────────────
-            history: List[Dict[str, str]] = session.get_history(request.session_id)
+            history: List[Dict[str, str]] = await session.get_history(
+                request.session_id,
+                limit_messages=self.settings.history_max_messages,
+            )
             history_block: str = self._format_history(history)
 
             retrieval_query = request.query
-            if history:
-                # ── Step 1: Reformulate Query ──────────────────────────────────
-                rewrite_result = await mcp.call_tool(
-                    "query_reformulator",
-                    {
-                        "query": request.query,
-                        "history": history,
-                        "max_turns": 5,
-                    }
+            
+            # ── Step 1: Reformulate Query ──────────────────────────────────
+            rewrite_result = await mcp.call_tool(
+                "query_reformulator",
+                {
+                    "query": request.query,
+                    "history": history,
+                    "max_turns": 5,
+                }
             )
-                retrieval_query = rewrite_result.get("rewritten_query", request.query)
+            retrieval_query = rewrite_result.get("rewritten_query", request.query)
 
             # ── Step 2: Guardrail ──────────────────────────────────────────
-            # guardrail = await mcp.call_tool(
-            #     "scope_check",
-            #     {
-            #         "query": request.query
-            #     }
-            # )
-            # if guardrail.get("decision") == "REJECTED":
-            #     yield ChunkStream(chunks=guardrail.get("reason", "Query rejected."), type="error")
-            #     return
+            guardrail = await mcp.call_tool(
+                "scope_check",
+                {
+                    "query": request.query
+                }
+            )
+            if guardrail.get("decision") == "REJECTED":
+                yield ChunkStream(chunks=guardrail.get("reason", "Query rejected."), type="error")
+                return
             
             # ── Step 3: Semantic Search ────────────────────────────────────
             search_result = await mcp.call_tool(
                 "vector_search",
-                {"query_text": retrieval_query, "top_k": 10},
+                {"query_text": retrieval_query, "top_k": 10, "repo_id": request.repo_id},
             )
 
             # ── Step 4: Graph Expansion ────────────────────────────────────
@@ -131,7 +134,7 @@ class ChatService:
 
         finally:
             # ── Step 9: Save to Session ────────────────────────────────────
-            session.add_turn(request.session_id, request.query, full_response)
+            await session.add_turn(request.session_id, request.query, full_response)
 
     # ------------------------------------------------------------------
     # Helper functions
@@ -188,7 +191,12 @@ class ChatService:
 
         lines = ["### CONVERSATION HISTORY:"]
         for turn in history:
-            lines.append(f"**User:** {turn.get('query', '')}")
-            lines.append(f"**Assistant:** {turn.get('response', '')}")
-            lines.append("")         
+            if "role" in turn and "content" in turn:
+                role = turn.get("role", "").strip().lower()
+                label = "User" if role == "user" else "Assistant" if role == "assistant" else role.title()
+                lines.append(f"**{label}:** {turn.get('content', '')}")
+            else:
+                lines.append(f"**User:** {turn.get('query', '')}")
+                lines.append(f"**Assistant:** {turn.get('response', '')}")
+            lines.append("")
         return "\n".join(lines).rstrip()

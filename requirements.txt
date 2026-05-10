@@ -16,3 +16,5 @@ ragas
 pytest
 langchain_neo4j
 FlagEmbedding
+redis
+redis[hiredis]

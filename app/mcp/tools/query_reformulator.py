@@ -3,37 +3,67 @@ from typing import List, Dict, Any, Optional
 from app.core.config import get_settings
 
 
+# QUERY_REWRITE_PROMPT = """
+# You are a query rewriting assistant for a retrieval-augmented generation system.
+
+# Your task is to rewrite the user's current question into a clear, standalone search query.
+
+# The rewritten query will be used for semantic search and knowledge graph retrieval.
+
+# Rules:
+# 1. Use the conversation history only to resolve references in the current question.
+# 2. Replace vague references such as "it", "this", "that", "they", "them", "he", "she", "there", "the project", "the client", "the issue", "the company", or "the document" with the specific entity they refer to.
+# 3. Preserve the user's original intent.
+# 4. Do not answer the question.
+# 5. Do not add facts that are not present in the conversation history or current question.
+# 6. If the current question is already standalone, return it unchanged.
+# 7. Keep the rewritten query concise.
+# 8. Return valid JSON only.
+# 9. Do not include markdown, code fences, or explanations.
+
+# Return exactly this JSON structure:
+
+# {{
+#   "rewritten_query": "standalone retrieval query"
+# }}
+
+# Conversation history:
+# {history}
+
+# Current question:
+# {query}
+# """.strip()
+
 QUERY_REWRITE_PROMPT = """
-You are a query rewriting assistant for a retrieval-augmented generation system.
+You are an expert Retrieval Engineer and Semantic Search Specialist.
 
-Your task is to rewrite the user's current question into a clear, standalone search query.
+Your task is to transform the user's input into an optimized search query.
 
-The rewritten query will be used for semantic search and knowledge graph retrieval.
+### REFORMULATION STRATEGY:
+1. **Reference Resolution:** Use the conversation history to replace all pronouns (it, they, that, the issue) with the specific entities they refer to.
+2. **De-noising:** Strip away conversational filler ("can you tell me," "I was wondering," "please search for").
+3. **Query Expansion:** If the query is short, add 2-3 relevant technical synonyms or related keywords to improve semantic overlap.
+4. **Statement Transformation (HyDE):** Convert questions into descriptive statements. Semantic search often performs better when the query looks like the 'answer' or a 'documentation heading' rather than a question.
+5. **Domain Grounding:** If the history indicates a specific technical domain (e.g., Java Spring Boot, React, Unit Testing), ensure the rewritten query includes these context markers.
 
-Rules:
-1. Use the conversation history only to resolve references in the current question.
-2. Replace vague references such as "it", "this", "that", "they", "them", "he", "she", "there", "the project", "the client", "the issue", "the company", or "the document" with the specific entity they refer to.
-3. Preserve the user's original intent.
-4. Do not answer the question.
-5. Do not add facts that are not present in the conversation history or current question.
-6. If the current question is already standalone, return it unchanged.
-7. Keep the rewritten query concise.
-8. Return valid JSON only.
-9. Do not include markdown, code fences, or explanations.
+### CONSTRAINTS:
+- Do not answer the question.
+- Do not invent facts—only use what is provided in the history or query.
+- If no history is provided, focus on expansion and de-noising.
+- Output valid JSON only.
 
-Return exactly this JSON structure:
-
-{{
-  "rewritten_query": "standalone retrieval query"
-}}
-
+### INPUT:
 Conversation history:
 {history}
 
 Current question:
 {query}
-""".strip()
 
+### OUTPUT FORMAT:
+{{
+  "rewritten_query": "The optimized standalone statement"
+}}
+""".strip()
 
 def format_history(history: Optional[List[Dict[str, str]]] = None, max_turns: int = 5) -> str:
     """
@@ -46,13 +76,20 @@ def format_history(history: Optional[List[Dict[str, str]]] = None, max_turns: in
     lines = []
 
     for turn in recent_history:
-        user_message = turn.get("query", "")
-        assistant_message = turn.get("response", "")
+        if "role" in turn and "content" in turn:
+            role = turn.get("role", "").strip().lower()
+            label = "User" if role == "user" else "Assistant" if role == "assistant" else role.title()
+            content = turn.get("content", "")
+            if content:
+                lines.append(f"{label}: {content}")
+        else:
+            user_message = turn.get("query", "")
+            assistant_message = turn.get("response", "")
 
-        if user_message:
-            lines.append(f"User: {user_message}")
-        if assistant_message:
-            lines.append(f"Assistant: {assistant_message}")
+            if user_message:
+                lines.append(f"User: {user_message}")
+            if assistant_message:
+                lines.append(f"Assistant: {assistant_message}")
 
     return "\n".join(lines)
 
