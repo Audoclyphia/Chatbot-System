@@ -2,7 +2,7 @@ from typing import List, Dict, Any
 
 def register(mcp):
     @mcp.tool()
-    def format_kg_context(nodes: List[Dict[str, Any]]) -> str:
+    def format_kg_context(nodes: List[Dict[str, Any]]) -> Dict[str, str]:
         """Convert a list of KG node dicts into a readable context block for the LLM.
 
         Args:
@@ -12,7 +12,7 @@ def register(mcp):
             system prompt as ``{kg_context}``.
         """
         if not nodes:
-            return "No relevant nodes were retrieved from the Knowledge Graph."
+            return {"kg_context": "No relevant nodes were retrieved from the Knowledge Graph."}
 
         lines: List[str] = []
 

@@ -216,6 +216,7 @@ def register(mcp):
     def get_related_nodes(
         node_uris: Union[str, List[str]],
         relation_types: Optional[Union[str, List[str]]] = None,
+        repo_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Get nodes related to a given node via graph relationships.
@@ -223,5 +224,6 @@ def register(mcp):
         Args:
             node_uris: One URI or a list of URIs to find relations for
             relation_types: Optional relation types (CONTAINS, USES, DEPENDS, INHERITS, BELONGS_TO, IMPLEMENTS)
+            repo_id: Optional repository ID to filter by
         """
-        return KG_tools.get_related_nodes(node_uris, relation_types)
+        return KG_tools.get_related_nodes(node_uris, relation_types, repo_id)

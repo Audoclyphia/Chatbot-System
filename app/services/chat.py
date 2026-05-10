@@ -92,7 +92,8 @@ class ChatService:
 
             # ── Step 5: Conditional Reranking ─────────────────────────────
             if request.think:
-                expanded_uris:  List[str] = await self._expand_graph(mcp, candidate_uris)
+            
+                expanded_uris:  List[str] = await self._expand_graph(mcp, candidate_uris, request)
                 all_uris: List[str] = list(dict.fromkeys(candidate_uris + expanded_uris))
                 
                 rerank_result = await mcp.call_tool(
@@ -101,11 +102,12 @@ class ChatService:
                         "query":          retrieval_query,
                         "candidate_uris": all_uris,
                         "top_n":          10,
+                        "repo_id":        request.repo_id,
                     },
                 )
                 final_nodes: List[Dict[str, Any]] = rerank_result.get("results", [])
             else:
-                final_nodes = search_result.get("results", [])[:5]
+                final_nodes = search_result.get("results", [])
 
             # ── Step 6: Context Assembly ───────────────────────────────────
             if not final_nodes:
@@ -152,6 +154,7 @@ class ChatService:
         self,
         mcp: MCPClient,
         uris: List[str],
+        request: ChatRequest,
     ) -> List[str]:
         """
             Fetch 1-hop neighbours for each URI and return a flat, deduplicated list.
@@ -162,7 +165,7 @@ class ChatService:
         try:
             result = await mcp.call_tool(
                 "get_related_nodes",
-                {"node_uris": uris},
+                {"node_uris": uris, "repo_id": request.repo_id},
             )
             related_nodes = result.get("related_nodes", {})
             if isinstance(related_nodes, list):

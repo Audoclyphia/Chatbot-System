@@ -4,13 +4,14 @@ from app.core.config import Settings, get_settings
 
 def register(mcp):
     @mcp.tool()
-    def rerank_nodes(query: str, candidate_uris: List[str], top_n: int = 5) -> Dict[str, Any]:
+    def rerank_nodes(query: str, candidate_uris: List[str], top_n: int = 5, repo_id: str = None) -> Dict[str, Any]:
         """Rerank a list of candidate nodes based on their relevance to the query using the CrossEncoderReranker.
 
         Args:
             query: The search query to rerank against.
             candidate_uris: List of node URIs to rerank.
             top_n: Number of top results to return (default 5).
+            repo_id: Repository ID to restrict the search to.
         """
         try:
             reranker = get_settings().get_reranker()
@@ -24,7 +25,7 @@ def register(mcp):
                            n.summary_feature_domain AS summary_feature_domain,
                            n.code_snippet AS code_snippet
                     """,
-                    params={"uris": candidate_uris, "repo_id": kg.repo_id},
+                    params={"uris": candidate_uris, "repo_id": repo_id},
                 )
             if not result:
                 return {"status": "fail", "error": f"No nodes found for the provided URIs"}
@@ -46,7 +47,7 @@ def register(mcp):
                     uri=r["uri"],
                     name=r["name"],
                     kind=kind_val,
-                    repo_id="Marcelino-10/test",
+                    repo_id=repo_id,
                     file_path=r["file_path"] or "",
                     code_snippet=r["code_snippet"],
                     summary=summary,
@@ -70,6 +71,7 @@ def register(mcp):
                         "file_path": node.file_path,
                         "score": round(float(score), 4),
                         "summary_purpose": node.summary.purpose if node.summary else None,
+                        "code_snippet": node.code_snippet,
                     }
                     for node, score in ranked
                 ],

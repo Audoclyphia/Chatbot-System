@@ -23,7 +23,8 @@ async def chat_stream(
             project_id=request.project_id,
             repo_id=request.repo_id
         )
-        request.session_id = await create_session(session_request, session)
+        session_data = await create_session(session_request, session)
+        request.session_id = session_data.get("session_id")
 
     async def event_generator():
         async for chunk in chat_service.chat(request, mcp, session):
