@@ -1,36 +1,202 @@
+from typing import AsyncIterator, List, Dict, Any
+
 from app.services.mcp_client import MCPClient
-from app.core.config import Settings
-from typing import AsyncIterator
+from app.services.session import SessionService
+from app.services.llm.base import LLMBase
+from app.core.config import Settings, get_settings
+from app.models.request import ChatRequest
 from app.models.response import ChunkStream
 
+
 class ChatService:
-    def __init__(self, settings: Settings):
-        self.settings = settings
-        self.llm_model = settings.get_llm()
+    """Orchestrates the full chat pipeline.
 
+    Pipeline (executed for every user message):
+        1. Guardrail  — reject off-topic queries before spending any compute
+        2. Semantic search  — embed query → Neo4j vector index top-K nodes
+        3. Graph expansion  — widen candidate pool via KG relationships
+        4. Conditional reranking  — CrossEncoder rerank when think=True
+        5. Context assembly  — format nodes into an LLM-readable block
+        6. Session history  — prepend prior turns to give the model memory
+        7. Prompt build  — inject context + history into system_prompt template
+        8. LLM stream  — yield token chunks as SSE-friendly ChunkStream objects
+        9. Session save  — persist the completed turn for future history
+    """
 
-    async def chat(self, query: str, mcp_client: MCPClient) -> AsyncIterator[ChunkStream]:
-        pass    
+    def __init__(self, settings: Settings = None):
+        self.settings = settings or get_settings()
+        self.llm_model: LLMBase = self.settings.get_llm()
 
-        # step 1: Guardrail check
+    async def chat(
+        self,
+        request: ChatRequest,
+        mcp: MCPClient,
+        session: SessionService,
+    ) -> AsyncIterator[ChunkStream]:
+        """Run the full pipeline and yield streaming chunks.
+        Args:
+            request: Validated ChatRequest from the API layer.
+                     Carries query, user_id, project_id, session_id,
+                     and the ``think`` flag that controls reranking.
+            mcp: A connected MCPClient instance used to call retrieval
+                 and reranking tools on the MCP server.
+            session: SessionService instance for reading / writing
+                     conversation history.
 
-        # step 2: Semantic search
+        Yields:
+            ChunkStream objects with:
+              - type="token"  — a partial LLM response chunk
+              - type="done"   — signals end of stream (empty chunks field)
+              - type="error"  — guardrail rejection or pipeline failure
+        """
+        try:
+            # ── Step 0: Session History ────────────────────────────────────
+            history: List[Dict[str, str]] = await session.get_history(
+                request.session_id,
+                limit_messages=self.settings.history_max_messages,
+            )
+            history_block: str = self._format_history(history)
 
-        # step 3: Graph expansion
+            retrieval_query = request.query
+            
+            # ── Step 1: Reformulate Query ──────────────────────────────────
+            rewrite_result = await mcp.call_tool(
+                "query_reformulator",
+                {
+                    "query": request.query,
+                    "history": history,
+                    "max_turns": 5,
+                }
+            )
+            retrieval_query = rewrite_result.get("rewritten_query", request.query)
 
-        # step 4: Conditional re-ranking
+            # ── Step 2: Guardrail ──────────────────────────────────────────
+            guardrail = await mcp.call_tool(
+                "scope_check",
+                {
+                    "query": request.query
+                }
+            )
+            if guardrail.get("decision") == "REJECTED":
+                yield ChunkStream(chunks=guardrail.get("reason", "Query rejected."), type="error")
+                return
+            
+            # ── Step 3: Semantic Search ────────────────────────────────────
+            search_result = await mcp.call_tool(
+                "vector_search",
+                {"query_text": retrieval_query, "top_k": 10, "repo_id": request.repo_id},
+            )
 
-        # step 5: Context formatting
+            # ── Step 4: Graph Expansion ────────────────────────────────────
+            candidate_uris: List[str] = self._extract_uris(search_result)
 
-        # step 6: Session history
+            # ── Step 5: Conditional Reranking ─────────────────────────────
+            if request.think:
+                expanded_uris:  List[str] = await self._expand_graph(mcp, candidate_uris)
+                all_uris: List[str] = list(dict.fromkeys(candidate_uris + expanded_uris))
+                
+                rerank_result = await mcp.call_tool(
+                    "rerank_nodes",
+                    {
+                        "query":          retrieval_query,
+                        "candidate_uris": all_uris,
+                        "top_n":          10,
+                    },
+                )
+                final_nodes: List[Dict[str, Any]] = rerank_result.get("results", [])
+            else:
+                final_nodes = search_result.get("results", [])[:5]
 
-        # step 7: Prompt building
+            # ── Step 6: Context Assembly ───────────────────────────────────
+            if not final_nodes:
+                kg_context = "No relevant knowledge graph context was found."
+            else:
+                context_message = await mcp.call_tool("format_kg_context", {"nodes": final_nodes})
+                kg_context: str = context_message.get("kg_context", "")
 
-        # step 8: LLM Generation
+            # ── Step 7: Prompt Build ───────────────────────────────────────
+            full_query = f"{history_block}\n\n### CURRENT QUESTION:\n{request.query}" if history_block else retrieval_query
+            prompt_messages = await mcp.get_prompt("system_prompt", {"kg_context": kg_context, "query": full_query})
+            prompt: str = prompt_messages[0].content.text if prompt_messages else full_query
 
-        # step 9: Save to session
+            # ── Step 8: LLM Streaming ─────────────────────────────────────
+            full_response = ""
+            async for chunk in self.llm_model.stream(prompt):
+                if chunk is None:
+                    continue
+                full_response += chunk
+                yield ChunkStream(chunks=chunk, type="token")
 
-
+            yield ChunkStream(chunks="", type="done")
         
+        except Exception:
+            yield ChunkStream(chunks="An error occurred while processing your request.", type="error")
 
-        
+        finally:
+            # ── Step 9: Save to Session ────────────────────────────────────
+            await session.add_turn(request.session_id, request.query, full_response)
+
+    # ------------------------------------------------------------------
+    # Helper functions
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _extract_uris(search_result: Dict[str, Any]) -> List[str]:
+        """
+            Returns the uris of the extracted nodes
+        """
+        results = search_result.get("results", [])
+        return [r["uri"] for r in results if r.get("uri")]
+
+    async def _expand_graph(
+        self,
+        mcp: MCPClient,
+        uris: List[str],
+    ) -> List[str]:
+        """
+            Fetch 1-hop neighbours for each URI and return a flat, deduplicated list.
+        """
+        seen = set(uris)
+        expanded: List[str] = []
+
+        try:
+            result = await mcp.call_tool(
+                "get_related_nodes",
+                {"node_uris": uris},
+            )
+            related_nodes = result.get("related_nodes", {})
+            if isinstance(related_nodes, list):
+                node_lists = [related_nodes]
+            else:
+                node_lists = related_nodes.values()
+
+            for node_list in node_lists:
+                for related in node_list:
+                    related_uri = related.get("uri")
+                    if related_uri and related_uri not in seen:
+                        seen.add(related_uri)
+                        expanded.append(related_uri)
+        except Exception:
+            pass
+
+        return expanded
+
+    @staticmethod
+    def _format_history(history: List[Dict[str, str]]) -> str:
+        """
+            Render session history as a readable conversation block.
+        """
+        if not history:
+            return ""
+
+        lines = ["### CONVERSATION HISTORY:"]
+        for turn in history:
+            if "role" in turn and "content" in turn:
+                role = turn.get("role", "").strip().lower()
+                label = "User" if role == "user" else "Assistant" if role == "assistant" else role.title()
+                lines.append(f"**{label}:** {turn.get('content', '')}")
+            else:
+                lines.append(f"**User:** {turn.get('query', '')}")
+                lines.append(f"**Assistant:** {turn.get('response', '')}")
+            lines.append("")
+        return "\n".join(lines).rstrip()

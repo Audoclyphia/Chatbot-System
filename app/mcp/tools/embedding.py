@@ -1,7 +1,7 @@
 import numpy as np
 from typing import Any, Dict
 
-from app.core.config import Settings
+from app.core.config import get_settings
 
 def register(mcp):
     """Register all embedding test tools on the MCP server instance."""
@@ -9,7 +9,7 @@ def register(mcp):
     @mcp.tool()
     def encode_text(text: str) -> Dict[str, Any]:
         """Encode text → vector. Tests SentenceTransformerEmbedding.encode()."""
-        model = Settings.get_embed_model()
+        model = get_settings().get_embed_model()
         embedding = model.encode(text)
         return {
             "status": "pass",
@@ -22,7 +22,7 @@ def register(mcp):
     @mcp.tool()
     def similarity(texta: str, textb: str) -> Dict[str, Any]:
         """Test similarity between two texts using SentenceTransformerEmbedding."""
-        model = Settings.get_embed_model()
+        model = get_settings().get_embed_model()
         embedding_a = model.encode(texta)
         embedding_b = model.encode(textb)
         similarity = np.dot(embedding_a, embedding_b) / (np.linalg.norm(embedding_a) * np.linalg.norm(embedding_b))

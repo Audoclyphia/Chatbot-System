@@ -1,0 +1,87 @@
+import os, hashlib, json
+from .base import CachingBase
+from redis.asyncio import Redis
+from app.core.config import get_settings
+
+class RedisCaching(CachingBase):
+    def __init__(self):
+        settings = get_settings()
+        self.redis_client = Redis(
+            host=os.getenv("REDIS_HOST", "localhost"),
+            port=os.getenv("REDIS_PORT", 12612), username=os.getenv("REDIS_USERNAME"),
+            password=os.getenv("REDIS_PASSWORD"),
+            decode_responses=True
+            )
+        self.history_max_messages = settings.history_max_messages
+        self.history_max_turns = settings.history_max_turns
+        self.session_ttl_seconds = settings.session_ttl_seconds
+
+    async def create_session(self, session_id: str, data: dict):
+        """Create a new session in Redis."""
+        """Create a new session and track it for the user."""
+        user_id = data.get("user_id")
+        await self.redis_client.hset(session_id, mapping=data)
+        await self.redis_client.expire(session_id, self.session_ttl_seconds)
+        
+        if user_id:
+            await self.redis_client.sadd(f"user:{user_id}:sessions", session_id)
+
+    async def get_session(self, session_id: str) -> dict:
+        """Retrieve session data from Redis."""
+        return await self.redis_client.hgetall(session_id)
+    
+    async def delete_session(self, session_id: str):
+        """Delete a session from Redis and history."""
+        session_data = await self.get_session(session_id)
+        if session_data is None:
+            return  # Session doesn't exist, nothing to delete
+        user_id = session_data.get("user_id")
+        await self.redis_client.delete(session_id, f"{session_id}:history")
+        
+        if user_id:
+            await self.redis_client.srem(f"user:{user_id}:sessions", session_id)
+
+    async def add_turn(self, session_id: str, user_msg: str, assistant_msg: str):
+        """Add a turn (user and assistant messages) to the session history."""
+        user_turn = json.dumps({"role": "user", "content": user_msg})
+        assistant_turn = json.dumps({"role": "assistant", "content": assistant_msg})
+        key = f"{session_id}:history"
+
+        await self.redis_client.rpush(key, user_turn, assistant_turn)
+        await self.redis_client.expire(session_id, self.session_ttl_seconds)
+        await self.redis_client.expire(key, self.session_ttl_seconds)
+
+        if self.history_max_turns and self.history_max_turns > 0:
+            max_items = self.history_max_turns * 2
+            await self.redis_client.ltrim(key, -max_items, -1)
+
+    async def get_history(self, session_id: str, limit_messages: int | None = None) -> list:
+        """Retrieve the session history from Redis."""
+        limit = self.history_max_messages if limit_messages is None else limit_messages
+        key = f"{session_id}:history"
+
+        if limit and limit > 0:
+            raw_history = await self.redis_client.lrange(key, -limit, -1)
+        else:
+            raw_history = await self.redis_client.lrange(key, 0, -1)
+        return [json.loads(item) for item in raw_history]
+    
+    async def get_sessions_by_user(self, user_id: str) -> list:
+        """Retrieve all sessions for a given user."""
+        session_ids = await self.redis_client.smembers(f"user:{user_id}:sessions")
+        sessions = []
+        for sid in session_ids:
+            data = await self.get_session(sid)
+            if data:
+                sessions.append(data)
+        return sessions
+
+    async def cache_result(self, text: str, result: str, expire_seconds: int = 3600):
+        """
+        Stable hashing for semantic caching.
+        """
+        key = f"cache:{hashlib.sha256(text.encode()).hexdigest()}"
+        
+        # Store with an expiration (default 1 hour)
+        await self.redis_client.set(key, result, ex=expire_seconds)
+        return key

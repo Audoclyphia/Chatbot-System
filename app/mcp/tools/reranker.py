@@ -1,6 +1,6 @@
 from typing import List, Dict, Any
 from app.models.internal import Node, NodeKind, SemanticSummary
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 
 def register(mcp):
     @mcp.tool()
@@ -13,9 +13,9 @@ def register(mcp):
             top_n: Number of top results to return (default 5).
         """
         try:
-            reranker = Settings.get_reranker()
-            kg = Settings.get_knowledge_graph()
-            result = kg.kg.query(
+            reranker = get_settings().get_reranker()
+            kg = get_settings().get_knowledge_graph()
+            result = kg.query(
                     """
                     MATCH (n) WHERE n.uri IN $uris
                     RETURN n.uri AS uri, n.name AS name, n.kind AS kind,
@@ -24,7 +24,7 @@ def register(mcp):
                            n.summary_feature_domain AS summary_feature_domain,
                            n.code_snippet AS code_snippet
                     """,
-                    params={"uris": candidate_uris},
+                    params={"uris": candidate_uris, "repo_id": kg.repo_id},
                 )
             if not result:
                 return {"status": "fail", "error": f"No nodes found for the provided URIs"}
@@ -46,6 +46,7 @@ def register(mcp):
                     uri=r["uri"],
                     name=r["name"],
                     kind=kind_val,
+                    repo_id="Marcelino-10/test",
                     file_path=r["file_path"] or "",
                     code_snippet=r["code_snippet"],
                     summary=summary,

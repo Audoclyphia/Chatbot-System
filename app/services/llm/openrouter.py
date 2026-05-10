@@ -1,7 +1,7 @@
 import os
 import json
 import time
-from typing import List, Optional, Dict, Any, Iterator
+from typing import List, Optional, Dict, Any, AsyncGenerator
 
 from openai import OpenAI
 
@@ -219,43 +219,45 @@ class OpenRouter(LLMBase):
     #  Streaming call                                                      #
     # ------------------------------------------------------------------ #
 
-    def stream(self, prompt: str) -> Iterator[str]:
-        """Stream the LLM response token-by-token.
-
-        Yields each non-empty text delta as it arrives from the API.
-        Mirrors the model-fallback and stats-tracking behaviour of call().
-
-        Args:
-            prompt: The full prompt string to send.
-
-        Yields:
-            str: Individual text chunks (deltas) from the model.
-
-        Raises:
-            The last exception if all models fail with a non-402 error.
-        """
+    async def stream(self, prompt: str) -> AsyncGenerator[str, Any]:
         last_exc = None
 
         for model in self.model_list:
             t0 = time.time()
-            # Estimate prompt tokens upfront (streaming has no usage block mid-stream)
             prompt_tokens = self._count_tokens(model, prompt)
             completion_tokens = 0
+            usage = None
 
             try:
-                with self._client.chat.completions.stream(
+                response_stream = self._client.chat.completions.create(
                     model=model,
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=self.max_tokens,
                     temperature=self.temperature,
-                ) as stream_ctx:
-                    for chunk in stream_ctx:
-                        delta = chunk.choices[0].delta.content if chunk.choices else None
+                    stream=True,
+                    # Ask OpenRouter to include a usage block in the final chunk
+                    stream_options={"include_usage": True},
+                )
+
+                for chunk in response_stream:
+                    # Some chunks (e.g. the final usage chunk) may have empty choices
+                    if chunk.choices:
+                        delta = chunk.choices[0].delta.content
                         if delta:
                             completion_tokens += self._count_tokens(model, delta)
                             yield delta
 
+                    # Capture real usage if the provider sends it
+                    if getattr(chunk, "usage", None):
+                        usage = chunk.usage
+
                 latency_ms = int((time.time() - t0) * 1000)
+
+                # Prefer real usage numbers over our character-based estimate
+                if usage:
+                    prompt_tokens = usage.prompt_tokens
+                    completion_tokens = usage.completion_tokens
+
                 self._accumulate_stats(
                     model=model,
                     prompt_tokens=prompt_tokens,
@@ -263,7 +265,6 @@ class OpenRouter(LLMBase):
                     latency_ms=latency_ms,
                     success=True,
                 )
-                # Successful model — stop trying fallbacks
                 return
 
             except Exception as e:
@@ -280,10 +281,8 @@ class OpenRouter(LLMBase):
 
                 msg = str(e)
                 if "402" in msg or "Payment Required" in msg:
-                    # Try next model in the fallback list
                     continue
-                else:
-                    raise
+                raise
 
         if last_exc:
             raise last_exc

@@ -6,5 +6,5 @@ class LLMBase(ABC):
     def call(self, prompt: str) -> str:
         pass
     @abstractmethod
-    def stream(self, prompt: str) -> Iterator[str]:
+    async def stream(self, prompt: str) -> Iterator[str]:
         pass

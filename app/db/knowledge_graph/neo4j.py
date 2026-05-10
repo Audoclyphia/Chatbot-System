@@ -439,6 +439,8 @@ class Neo4jKnowledgeGraph(KnowledgeGraphBase):
         self.kg.query(cypher, {"uris": node_uris, "repo_id": resolved_repo_id})
 
     def query(self, cypher: str, params: Dict[str, Any] = None):
+        resolved_repo_id = self._resolve_repo_id(params.get("repo_id") if params else None)
+        params["repo_id"] = resolved_repo_id
         return self.kg.query(cypher, params)
 
     def get_all_relations(self, repo_name = None, repo_id: Optional[str] = None) -> List[Relation]:

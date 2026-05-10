@@ -4,7 +4,6 @@ import torch
 from sentence_transformers import CrossEncoder
 from app.models.internal import Node
 from typing import List, Tuple
-from FlagEmbedding import FlagLLMReranker
 
 # Maximum character length for individual passage fields and total passage.
 # Keeps cross-encoder inference fast on CPU while retaining enough signal.

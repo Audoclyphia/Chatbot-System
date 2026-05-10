@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     _knowledge_graph: Optional["KnowledgeGraphBase"] = None
 
     repository: Optional[Repository] = None
+
+    # Chat/session history controls
+    history_max_messages: int = Field(default=20, alias="HISTORY_MAX_MESSAGES")
+    history_max_turns: int = Field(default=50, alias="HISTORY_MAX_TURNS")
+    session_ttl_seconds: int = Field(default=3600, alias="SESSION_TTL_SECONDS")
     # Hugging Face models (comma-separated in env or list)
     # huggingface_models: List[str] = Field(default_factory=lambda: [
     #     "google/flan-t5-small",
