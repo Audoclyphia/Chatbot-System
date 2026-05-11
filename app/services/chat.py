@@ -6,6 +6,7 @@ from app.services.llm.base import LLMBase
 from app.core.config import Settings, get_settings
 from app.models.request import ChatRequest
 from app.models.response import ChunkStream
+from app.db.relational_db.postgresql import PostgreSQLDB
 
 
 class ChatService:
@@ -32,6 +33,7 @@ class ChatService:
         request: ChatRequest,
         mcp: MCPClient,
         session: SessionService,
+        db: PostgreSQLDB
     ) -> AsyncIterator[ChunkStream]:
         """Run the full pipeline and yield streaming chunks.
         Args:
@@ -42,19 +44,40 @@ class ChatService:
                  and reranking tools on the MCP server.
             session: SessionService instance for reading / writing
                      conversation history.
-
+            db: PostgreSQLDB instance for saving messages and sessions.
         Yields:
             ChunkStream objects with:
               - type="token"  — a partial LLM response chunk
               - type="done"   — signals end of stream (empty chunks field)
               - type="error"  — guardrail rejection or pipeline failure
         """
+        full_response = ""
+
         try:
             # ── Step 0: Session History ────────────────────────────────────
-            history: List[Dict[str, str]] = await session.get_history(
-                request.session_id,
-                limit_messages=self.settings.history_max_messages,
-            )
+            if request.session_id:
+                session_data = await session.get_session(request.session_id)
+                history: List[Dict[str, str]] = await session.get_history(
+                    request.session_id,
+                    limit_messages=self.settings.history_max_messages,
+                )
+                
+                if not session_data or not history:
+                    # Session expired or was deleted from Redis, rehydrate it
+                    await session.rehydrate_session(
+                        request.session_id,
+                        request.user_id,
+                        request.project_id,
+                        db,
+                        limit=self.settings.history_max_messages
+                    )
+                    history = await session.get_history(
+                        request.session_id,
+                        limit_messages=self.settings.history_max_messages,
+                    )
+            else:
+                history = []
+                
             history_block: str = self._format_history(history)
 
             retrieval_query = request.query
@@ -122,7 +145,6 @@ class ChatService:
             prompt: str = prompt_messages[0].content.text if prompt_messages else full_query
 
             # ── Step 8: LLM Streaming ─────────────────────────────────────
-            full_response = ""
             async for chunk in self.llm_model.stream(prompt):
                 if chunk is None:
                     continue

@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     history_max_messages: int = Field(default=20, alias="HISTORY_MAX_MESSAGES")
     history_max_turns: int = Field(default=50, alias="HISTORY_MAX_TURNS")
     session_ttl_seconds: int = Field(default=3600, alias="SESSION_TTL_SECONDS")
+    session_sweep_interval_seconds: int = Field(
+        default=60,
+        alias="SESSION_SWEEP_INTERVAL_SECONDS",
+    )
     # Hugging Face models (comma-separated in env or list)
     # huggingface_models: List[str] = Field(default_factory=lambda: [
     #     "google/flan-t5-small",
@@ -65,6 +69,12 @@ class Settings(BaseSettings):
             repo_id = self.repository.identifier if self.repository else None
             self._knowledge_graph = Neo4jKnowledgeGraph(repo_id=repo_id)
         return self._knowledge_graph
+    
+    def get_db(self):
+        """Get the appropriate database instance based on configuration."""
+        # For example, you could switch between PostgreSQL and another DB here
+        from app.db.relational_db.postgresql import PostgreSQLDB
+        return PostgreSQLDB()
     
     @staticmethod
     @lru_cache()

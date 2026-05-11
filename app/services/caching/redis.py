@@ -1,4 +1,5 @@
-import os, hashlib, json
+import os, hashlib, json, uuid
+from datetime import datetime, timezone
 from .base import CachingBase
 from redis.asyncio import Redis
 from app.core.config import get_settings
@@ -17,7 +18,6 @@ class RedisCaching(CachingBase):
         self.session_ttl_seconds = settings.session_ttl_seconds
 
     async def create_session(self, session_id: str, data: dict):
-        """Create a new session in Redis."""
         """Create a new session and track it for the user."""
         user_id = data.get("user_id")
         await self.redis_client.hset(session_id, mapping=data)
@@ -43,8 +43,25 @@ class RedisCaching(CachingBase):
 
     async def add_turn(self, session_id: str, user_msg: str, assistant_msg: str):
         """Add a turn (user and assistant messages) to the session history."""
-        user_turn = json.dumps({"role": "user", "content": user_msg})
-        assistant_turn = json.dumps({"role": "assistant", "content": assistant_msg})
+        if not session_id:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        user_turn = json.dumps(
+            {
+                "id": uuid.uuid4().hex,
+                "role": "user",
+                "content": user_msg,
+                "created_at": now,
+            }
+        )
+        assistant_turn = json.dumps(
+            {
+                "id": uuid.uuid4().hex,
+                "role": "assistant",
+                "content": assistant_msg,
+                "created_at": now,
+            }
+        )
         key = f"{session_id}:history"
 
         await self.redis_client.rpush(key, user_turn, assistant_turn)
@@ -57,6 +74,8 @@ class RedisCaching(CachingBase):
 
     async def get_history(self, session_id: str, limit_messages: int | None = None) -> list:
         """Retrieve the session history from Redis."""
+        if not session_id:
+            return []
         limit = self.history_max_messages if limit_messages is None else limit_messages
         key = f"{session_id}:history"
 
@@ -65,6 +84,42 @@ class RedisCaching(CachingBase):
         else:
             raw_history = await self.redis_client.lrange(key, 0, -1)
         return [json.loads(item) for item in raw_history]
+
+    async def rehydrate_history(self, session_id: str, db_history: list):
+        """Rehydrate history from DB into Redis."""
+        if not session_id or not db_history:
+            return
+        key = f"{session_id}:history"
+        
+        items = []
+        for msg in db_history:
+            item = {
+                "id": msg.get("metadata", {}).get("id", uuid.uuid4().hex),
+                "role": msg.get("role"),
+                "content": msg.get("content"),
+                "created_at": msg.get("created_at")
+            }
+            items.append(json.dumps(item))
+            
+        if items:
+            await self.redis_client.rpush(key, *items)
+            await self.redis_client.expire(key, self.session_ttl_seconds)
+            
+            if self.history_max_turns and self.history_max_turns > 0:
+                max_items = self.history_max_turns * 2
+                await self.redis_client.ltrim(key, -max_items, -1)
+
+    async def list_sessions(self) -> list[str]:
+        """List active session keys (excluding history keys)."""
+        session_keys: list[str] = []
+        async for key in self.redis_client.scan_iter(match="session:*"):
+            if not key.endswith(":history"):
+                session_keys.append(key)
+        return session_keys
+
+    async def get_ttl(self, key: str) -> int:
+        """Return the TTL for a key in seconds."""
+        return await self.redis_client.ttl(key)
     
     async def get_sessions_by_user(self, user_id: str) -> list:
         """Retrieve all sessions for a given user."""
