@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from .base import CachingBase
 from redis.asyncio import Redis
 from app.core.config import get_settings
+from app.core.exceptions import SessionNotFound
 
 class RedisCaching(CachingBase):
     def __init__(self):
@@ -34,7 +35,7 @@ class RedisCaching(CachingBase):
         """Delete a session from Redis and history."""
         session_data = await self.get_session(session_id)
         if session_data is None:
-            return  # Session doesn't exist, nothing to delete
+            raise SessionNotFound(f"Session not found {session_id}")  # Session doesn't exist, nothing to delete
         user_id = session_data.get("user_id")
         await self.redis_client.delete(session_id, f"{session_id}:history")
         

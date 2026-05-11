@@ -7,14 +7,15 @@ from app.api.dependencies import mcp_client
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.services.session import SessionService
-from app.db.relational_db.postgresql import PostgreSQLDB
-
+from app.middleware.logging import setup_logging, LoggingMiddleware
+from app.core.exceptions import (ChatbotException, chatbot_exception_handler, unhandled_exception_handler)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     session_service = SessionService()
     postgresql_db = settings.get_db()
+    setup_logging()
 
     async def sweep_loop():
         try:
@@ -43,7 +44,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(LoggingMiddleware)  
 app.include_router(router)
+
+app.add_exception_handler(ChatbotException, chatbot_exception_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 @app.get("/")
 async def root():
