@@ -19,3 +19,5 @@ FlagEmbedding
 redis
 redis[hiredis]
 supabase
+python-json-logger
+python-jose[cryptography]

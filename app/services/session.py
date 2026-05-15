@@ -8,19 +8,30 @@ class SessionService:
     def __init__(self):
         self.redis_caching = RedisCaching()
 
-    async def create_session(self, user_id: str, project_id: str):
+    async def create_session(self, user_id: str, project_id: str, repo_id: str):
         # Generate a unique ID for every new chat
         session_id = f"session:{uuid.uuid4().hex}"
         data = {
             "session_id": session_id,
             "user_id": user_id, 
-            "project_id": project_id
+            "project_id": project_id,
+            "repo_id": repo_id
         }
         await self.redis_caching.create_session(session_id, data)
         return data
 
     async def get_session(self, session_id: str):
         return await self.redis_caching.get_session(session_id)
+
+    async def set_session_title(
+        self,
+        session_id: str,
+        title: str,
+        db: Optional[PostgreSQLDB] = None,
+    ):
+        await self.redis_caching.set_session_title(session_id, title)
+        # if db:
+        #     db.update_session_title(session_id, title)
 
     async def rehydrate_session(self, session_id: str, user_id: str, project_id: str, db: PostgreSQLDB, limit: int = None):
         """Rehydrate a session from DB into Redis if it was deleted or expired."""
@@ -41,6 +52,10 @@ class SessionService:
 
         await self.redis_caching.delete_session(session_id)
 
+    async def delete_chat(self, session_id: str, db: PostgreSQLDB):
+            await self.redis_caching.delete_session(session_id)
+            db.delete_chat(session_id)
+
     async def persist_session(self, session_id: str, db: PostgreSQLDB):
         session_data = await self.redis_caching.get_session(session_id)
         history = await self.redis_caching.get_history(session_id, limit_messages=0)
@@ -50,6 +65,7 @@ class SessionService:
                 session_id,
                 user_id=session_data.get("user_id"),
                 project_id=session_data.get("project_id"),
+                title=session_data.get("title"),
             )
 
         if history:

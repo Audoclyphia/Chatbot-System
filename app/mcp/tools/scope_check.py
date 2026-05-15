@@ -25,8 +25,8 @@ def register(mcp):
 
         Returns:
             Dict with keys ``decision`` (str) and ``reason`` (str).
-            Falls back to ALLOWED if the LLM output cannot be parsed,
-            so a guardrail parse error never blocks the user silently.
+            Falls back to REJECTED if the LLM output cannot be parsed,
+            so guardrail failures do not allow off-scope queries through.
         """
         try:
             prompt_text = GUARDRAIL_PROMPT.format(query=query)
@@ -36,12 +36,19 @@ def register(mcp):
 
             # Run the blocking LLM call off the event loop and enforce a timeout.
             raw: str = await asyncio.wait_for(
-                asyncio.to_thread(llm.call, prompt_text),
+                asyncio.to_thread(llm.call_json, prompt_text),
                 timeout=timeout_sec,
             )
 
             raw = raw.strip().removeprefix("```json").removesuffix("```").strip()
-            return json.loads(raw)
+
+            # Extract the first JSON object to avoid extra text or analysis.
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                raise json.JSONDecodeError("No JSON object found", raw, 0)
+
+            return json.loads(raw[start : end + 1])
 
         except (asyncio.TimeoutError, json.JSONDecodeError, IndexError, Exception):
-            return {"decision": "ALLOWED", "reason": "Guardrail parse error — defaulting to ALLOWED."}
+            return {"decision": "REJECTED", "reason": "Guardrail parse error — defaulting to REJECTED."}

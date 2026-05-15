@@ -1,4 +1,5 @@
 from typing import AsyncIterator, List, Dict, Any
+import json
 
 from app.services.mcp_client import MCPClient
 from app.services.session import SessionService
@@ -7,7 +8,10 @@ from app.core.config import Settings, get_settings
 from app.models.request import ChatRequest
 from app.models.response import ChunkStream
 from app.db.relational_db.postgresql import PostgreSQLDB
+import logging
+from app.core.exceptions import LLMError, KGRetrievalException, GuardrailRejected, MCPConnectionError, ChatbotException, DatabaseError, RateLimitExceeded
 
+logger = logging.getLogger("chatbot.pipeline")
 
 class ChatService:
     """Orchestrates the full chat pipeline.
@@ -23,7 +27,6 @@ class ChatService:
         8. LLM stream  — yield token chunks as SSE-friendly ChunkStream objects
         9. Session save  — persist the completed turn for future history
     """
-
     def __init__(self, settings: Settings = None):
         self.settings = settings or get_settings()
         self.llm_model: LLMBase = self.settings.get_llm()
@@ -53,6 +56,15 @@ class ChatService:
         """
         full_response = ""
 
+        # daily_usage = await usage_repo.get_daily_usage(request.user_id)
+        # limit = 100
+        # cost = 2 if request.think else 1
+        # if daily_usage + cost > limit:
+        #     yield ChunkStream(chunks="Daily quota exceeded.", type="error")
+        #     return
+
+        is_first_turn = False
+
         try:
             # ── Step 0: Session History ────────────────────────────────────
             if request.session_id:
@@ -71,14 +83,18 @@ class ChatService:
                         db,
                         limit=self.settings.history_max_messages
                     )
-                    history = await session.get_history(
-                        request.session_id,
-                        limit_messages=self.settings.history_max_messages,
-                    )
+                    try:
+                        history = await session.get_history(
+                            request.session_id,
+                            limit_messages=self.settings.history_max_messages,
+                        )
+                    except Exception as e:
+                        raise DatabaseError(f"Failed to rehydrate session history: {str(e)}")
             else:
                 history = []
-                
+                logger.info("no_session_history", extra={"SessionId": request.session_id, "UserId": request.user_id})
             history_block: str = self._format_history(history)
+            is_first_turn = not history
 
             retrieval_query = request.query
             
@@ -94,28 +110,39 @@ class ChatService:
             retrieval_query = rewrite_result.get("rewritten_query", request.query)
 
             # ── Step 2: Guardrail ──────────────────────────────────────────
-            guardrail = await mcp.call_tool(
-                "scope_check",
-                {
-                    "query": request.query
-                }
-            )
+            try:
+                guardrail = await mcp.call_tool(
+                    "scope_check",
+                    {
+                        "query": request.query
+                    }
+                )
+            except Exception as e:
+                raise GuardrailRejected(f"Guardrail check failed: {str(e)}")
+
+            logger.info("guardrail_result", extra={"Decision": guardrail.get("decision")})
+
             if guardrail.get("decision") == "REJECTED":
                 yield ChunkStream(chunks=guardrail.get("reason", "Query rejected."), type="error")
                 return
             
+        
             # ── Step 3: Semantic Search ────────────────────────────────────
-            search_result = await mcp.call_tool(
-                "vector_search",
-                {"query_text": retrieval_query, "top_k": 10, "repo_id": request.repo_id},
-            )
+            try:
+                search_result = await mcp.call_tool(
+                    "vector_search",
+                    {"query_text": retrieval_query, "top_k": 10, "repo_id": request.repo_id},
+                )
+            except Exception as e:
+                raise KGRetrievalException(f"Knowledge graph retrieval failed: {str(e)}")
+
+            logger.info("search_result_count", extra={"Count": len(search_result.get("results", []))})
 
             # ── Step 4: Graph Expansion ────────────────────────────────────
             candidate_uris: List[str] = self._extract_uris(search_result)
 
             # ── Step 5: Conditional Reranking ─────────────────────────────
             if request.think:
-            
                 expanded_uris:  List[str] = await self._expand_graph(mcp, candidate_uris, request)
                 all_uris: List[str] = list(dict.fromkeys(candidate_uris + expanded_uris))
                 
@@ -129,6 +156,7 @@ class ChatService:
                     },
                 )
                 final_nodes: List[Dict[str, Any]] = rerank_result.get("results", [])
+                logger.info("rerank_result_count", extra={"Count": len(final_nodes)})
             else:
                 final_nodes = search_result.get("results", [])
 
@@ -145,14 +173,17 @@ class ChatService:
             prompt: str = prompt_messages[0].content.text if prompt_messages else full_query
 
             # ── Step 8: LLM Streaming ─────────────────────────────────────
-            async for chunk in self.llm_model.stream(prompt):
-                if chunk is None:
-                    continue
-                full_response += chunk
-                yield ChunkStream(chunks=chunk, type="token")
+            try:
+                async for chunk in self.llm_model.stream(prompt):
+                    if chunk is None:
+                        continue
+                    full_response += chunk
+                    yield ChunkStream(chunks=chunk, type="token")
 
-            yield ChunkStream(chunks="", type="done")
-        
+                yield ChunkStream(chunks="", type="done")
+                logger.info("chat_completed", extra={"Response_len": len(full_response), "SessionId": request.session_id, "UserId": request.user_id})
+            except Exception as e:
+                raise LLMError(f"LLM processing failed: {str(e)}")
         except Exception:
             yield ChunkStream(chunks="An error occurred while processing your request.", type="error")
 
@@ -160,9 +191,44 @@ class ChatService:
             # ── Step 9: Save to Session ────────────────────────────────────
             await session.add_turn(request.session_id, request.query, full_response)
 
+            if is_first_turn and request.session_id:
+                title = await self._generate_title(request.query, full_response)
+                if title:
+                    await session.set_session_title(request.session_id, title, db=db)
+            
+            # await usage_repo.increment_usage(request.user_id, cost)
+            logger.info("session_updated", extra={"SessionId": request.session_id, "UserId": request.user_id})
+
     # ------------------------------------------------------------------
     # Helper functions
     # ------------------------------------------------------------------
+
+    @staticmethod
+    async def _generate_title(query: str, answer: str, max_len: int = 80) -> str:
+        prompt = (
+            "Generate a concise chat title (3-7 words) based on the user's question and the assistant answer. "
+            "Return JSON only: {\"title\": \"...\"}.\n\n"
+            f"USER: {query}\nASSISTANT: {answer}"
+        )
+        try:
+            llm = get_settings().get_llm()
+            raw = llm.call_json(prompt)
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                raise ValueError("No JSON object found")
+            data = json.loads(raw[start : end + 1])
+            title = str(data.get("title", "")).strip()
+        except Exception:
+            title = ""
+
+        if not title:
+            title = " ".join((query or "").split())
+
+        title = " ".join(title.split())
+        if len(title) <= max_len:
+            return title
+        return title[: max_len - 3].rstrip() + "..."
 
     @staticmethod
     def _extract_uris(search_result: Dict[str, Any]) -> List[str]:

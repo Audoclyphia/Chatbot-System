@@ -90,12 +90,33 @@ class PostgreSQLDB(RelationalDBBase):
             "metadata": metadata or {},
         }).execute()
 
-    def save_session(self, session_id: str, user_id: str = None, project_id: str = None, report_id: str = None):
+    def save_session(
+        self,
+        session_id: str,
+        user_id: str = None,
+        project_id: str = None,
+        repo_id: str = None,
+        title: str = None,
+    ):
         session_id = self._normalize_session_id(session_id)
         self.table("chatbot_sessions").insert({
             "id": session_id,
             "created_at": datetime.now().isoformat(),
             "user_id": user_id,
             "project_id": project_id,
-            "repo_id": report_id
+            "repo_id": repo_id,
+            "title": title,
         }).execute()
+
+    def update_session_title(self, session_id: str, title: str) -> None:
+        session_id = self._normalize_session_id(session_id)
+        self.table("chatbot_sessions").update({"title": title}).eq("id", session_id).execute()
+
+    def delete_chat(self, session_id: str):
+        session_id = self._normalize_session_id(session_id)
+        self.table("chatbot_messages").delete().eq("session_id", session_id).execute()
+        self.table("chatbot_sessions").delete().eq("id", session_id).execute()
+
+    def get_chat_sessions(self, user_id: str) -> list:
+        response = self.table("chatbot_sessions").select("*").eq("user_id", user_id).execute()
+        return response.data if response.data else []

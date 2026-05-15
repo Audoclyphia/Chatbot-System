@@ -136,16 +136,16 @@ class KG_tools:
     def get_related_nodes(
         nodes_uri: Union[str, List[str]],
         relation_types: Optional[Union[str, List[str]]] = None,
-        repo_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         try:
             kg = get_settings().get_knowledge_graph()
+
             if isinstance(nodes_uri, str):
                 nodes_uri = [nodes_uri]
             if isinstance(relation_types, str):
                 relation_types = [relation_types]
 
-            related = kg.get_related_nodes_batch(nodes_uri, relation_types, repo_id)
+            related = kg.get_related_nodes_batch(nodes_uri, relation_types)
             related_nodes = {
                 uri: [
                     {
