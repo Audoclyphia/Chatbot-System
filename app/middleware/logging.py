@@ -30,11 +30,20 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         request_id = str(uuid.uuid4())[:8]
         start_time = time.perf_counter()
 
+        user_id = (
+            request.headers.get("X-User-ID")
+            or request.headers.get("X-User-Id")
+            or request.headers.get("user_id")
+            or request.query_params.get("user_id")
+            or request.client.host
+            or "anonymous"
+        )
+
         logger.info("request_started", extra={
             "request_id": request_id,
             "method": request.method,
             "path": request.url.path,
-            "user_id": request.headers.get("X-User-Id", "anonymous"),
+            "user_id": user_id,
         })
 
         response = await call_next(request)

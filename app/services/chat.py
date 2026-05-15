@@ -1,4 +1,5 @@
 from typing import AsyncIterator, List, Dict, Any
+import json
 
 from app.services.mcp_client import MCPClient
 from app.services.session import SessionService
@@ -8,7 +9,7 @@ from app.models.request import ChatRequest
 from app.models.response import ChunkStream
 from app.db.relational_db.postgresql import PostgreSQLDB
 import logging
-from app.core.exceptions import LLMError, KGRetrievalException, GuardrailRejected, MCPConnectionError, ChatbotException, DatabaseError
+from app.core.exceptions import LLMError, KGRetrievalException, GuardrailRejected, MCPConnectionError, ChatbotException, DatabaseError, RateLimitExceeded
 
 logger = logging.getLogger("chatbot.pipeline")
 
@@ -55,6 +56,15 @@ class ChatService:
         """
         full_response = ""
 
+        # daily_usage = await usage_repo.get_daily_usage(request.user_id)
+        # limit = 100
+        # cost = 2 if request.think else 1
+        # if daily_usage + cost > limit:
+        #     yield ChunkStream(chunks="Daily quota exceeded.", type="error")
+        #     return
+
+        is_first_turn = False
+
         try:
             # ── Step 0: Session History ────────────────────────────────────
             if request.session_id:
@@ -84,6 +94,7 @@ class ChatService:
                 history = []
                 logger.info("no_session_history", extra={"SessionId": request.session_id, "UserId": request.user_id})
             history_block: str = self._format_history(history)
+            is_first_turn = not history
 
             retrieval_query = request.query
             
@@ -179,11 +190,45 @@ class ChatService:
         finally:
             # ── Step 9: Save to Session ────────────────────────────────────
             await session.add_turn(request.session_id, request.query, full_response)
+
+            if is_first_turn and request.session_id:
+                title = await self._generate_title(request.query, full_response)
+                if title:
+                    await session.set_session_title(request.session_id, title, db=db)
+            
+            # await usage_repo.increment_usage(request.user_id, cost)
             logger.info("session_updated", extra={"SessionId": request.session_id, "UserId": request.user_id})
 
     # ------------------------------------------------------------------
     # Helper functions
     # ------------------------------------------------------------------
+
+    @staticmethod
+    async def _generate_title(query: str, answer: str, max_len: int = 80) -> str:
+        prompt = (
+            "Generate a concise chat title (3-7 words) based on the user's question and the assistant answer. "
+            "Return JSON only: {\"title\": \"...\"}.\n\n"
+            f"USER: {query}\nASSISTANT: {answer}"
+        )
+        try:
+            llm = get_settings().get_llm()
+            raw = llm.call_json(prompt)
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                raise ValueError("No JSON object found")
+            data = json.loads(raw[start : end + 1])
+            title = str(data.get("title", "")).strip()
+        except Exception:
+            title = ""
+
+        if not title:
+            title = " ".join((query or "").split())
+
+        title = " ".join(title.split())
+        if len(title) <= max_len:
+            return title
+        return title[: max_len - 3].rstrip() + "..."
 
     @staticmethod
     def _extract_uris(search_result: Dict[str, Any]) -> List[str]:

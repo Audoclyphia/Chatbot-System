@@ -42,6 +42,14 @@ class MCPConnectionError(ChatbotException):
     status_code = 503
     error_code = "mcp_connection_error"
 
+class UnauthorizedException(ChatbotException):
+    status_code = 401
+    error_code = "unauthorized"
+    
+class ForbiddenException(ChatbotException):
+    status_code = 403
+    error_code = "forbidden"
+
 # Exception handler for FastAPI
 def chatbot_exception_handler(request: requests.Request, exc: ChatbotException):
     logger.error(

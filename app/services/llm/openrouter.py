@@ -215,6 +215,64 @@ class OpenRouter(LLMBase):
             raise last_exc
         raise RuntimeError("OpenRouter: no models configured or all models failed")
 
+    def call_json(self, prompt: str) -> str:
+        """Request a strict JSON object from the model when supported."""
+        last_exc = None
+
+        for model in self.model_list:
+            t0 = time.time()
+            prompt_tokens = None
+            completion_tokens = None
+
+            try:
+                response = self._client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=self.max_tokens,
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                )
+
+                latency_ms = int((time.time() - t0) * 1000)
+                text = response.choices[0].message.content
+
+                if response.usage:
+                    prompt_tokens = response.usage.prompt_tokens
+                    completion_tokens = response.usage.completion_tokens
+
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=latency_ms,
+                    success=True,
+                )
+
+                return text
+
+            except Exception as e:
+                last_exc = e
+                latency_ms = int((time.time() - t0) * 1000)
+
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=None,
+                    latency_ms=latency_ms,
+                    success=False,
+                    error=str(e),
+                )
+
+                msg = str(e)
+                if "402" in msg or "Payment Required" in msg:
+                    continue
+                else:
+                    break
+
+        if last_exc:
+            return self.call(prompt)
+        return self.call(prompt)
+
     # ------------------------------------------------------------------ #
     #  Streaming call                                                      #
     # ------------------------------------------------------------------ #
@@ -287,3 +345,62 @@ class OpenRouter(LLMBase):
         if last_exc:
             raise last_exc
         raise RuntimeError("OpenRouter: no models configured or all models failed")
+
+    def call_json(self, prompt: str) -> str:
+        """Request a strict JSON object from the model when supported."""
+        last_exc = None
+
+        for model in self.model_list:
+            t0 = time.time()
+            prompt_tokens = None
+            completion_tokens = None
+
+            try:
+                response = self._client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=self.max_tokens,
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                )
+
+                latency_ms = int((time.time() - t0) * 1000)
+
+                text = response.choices[0].message.content
+
+                if response.usage:
+                    prompt_tokens = response.usage.prompt_tokens
+                    completion_tokens = response.usage.completion_tokens
+
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=latency_ms,
+                    success=True,
+                )
+
+                return text
+
+            except Exception as e:
+                last_exc = e
+                latency_ms = int((time.time() - t0) * 1000)
+
+                self._accumulate_stats(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=None,
+                    latency_ms=latency_ms,
+                    success=False,
+                    error=str(e),
+                )
+
+                msg = str(e)
+                if "402" in msg or "Payment Required" in msg:
+                    continue
+                else:
+                    break
+
+        if last_exc:
+            return self.call(prompt)
+        return self.call(prompt)

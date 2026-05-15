@@ -4,14 +4,14 @@ from app.core.config import get_settings
 
 def register(mcp):
     @mcp.tool()
-    def vector_search(query_text: str, top_k: int = 5, repo_id: str = None) -> Dict[str, Any]:
+    def vector_search(query_text: str, top_k: int = 5) -> Dict[str, Any]:
         try:
             settings = get_settings()
             model = settings.get_embed_model()
             vector = model.encode(query_text) 
             kg = settings.get_knowledge_graph()
 
-            result = kg.kg.query( 
+            result = kg.query( 
                 """
                 CALL db.index.vector.queryNodes('kg_text_embedding_vector_idx', $topK, $vec)
                 YIELD node, score
@@ -19,7 +19,7 @@ def register(mcp):
                 RETURN node.uri AS uri, node.name AS name, node.kind AS kind, node.file_path AS file_path, score, node.summary_purpose AS summary, node.code_snippet AS code_snippet
                 ORDER BY score DESC
                 """,
-                params={"topK": top_k, "vec": vector, "repo_id": repo_id},
+                params={"topK": top_k, "vec": vector, "repo_id": kg.get_repo_id()},
             )
             return {
                 "status": "pass",

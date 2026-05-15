@@ -70,6 +70,7 @@ class Settings(BaseSettings):
             self._knowledge_graph = Neo4jKnowledgeGraph(repo_id=repo_id)
         return self._knowledge_graph
     
+    @lru_cache()
     def get_db(self):
         """Get the appropriate database instance based on configuration."""
         # For example, you could switch between PostgreSQL and another DB here

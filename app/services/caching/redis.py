@@ -30,12 +30,19 @@ class RedisCaching(CachingBase):
     async def get_session(self, session_id: str) -> dict:
         """Retrieve session data from Redis."""
         return await self.redis_client.hgetall(session_id)
+
+    async def set_session_title(self, session_id: str, title: str) -> None:
+        """Set a title for a session in Redis."""
+        if not session_id or not title:
+            return
+        await self.redis_client.hset(session_id, mapping={"title": title})
+        await self.redis_client.expire(session_id, self.session_ttl_seconds)
     
     async def delete_session(self, session_id: str):
         """Delete a session from Redis and history."""
         session_data = await self.get_session(session_id)
-        if session_data is None:
-            raise SessionNotFound(f"Session not found {session_id}")  # Session doesn't exist, nothing to delete
+        if not session_data:
+            return
         user_id = session_data.get("user_id")
         await self.redis_client.delete(session_id, f"{session_id}:history")
         
