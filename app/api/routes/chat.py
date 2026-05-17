@@ -23,6 +23,9 @@ async def chat_stream(
     knowledge_graph = Depends(get_knowledge_graph)
 ):
     """Endpoint for streaming chat responses."""
+    
+    if request.repo_id == "all":
+        request.repo_id = None
 
     if not request.session_id:
         session_request = SessionRequest(
@@ -35,6 +38,8 @@ async def chat_stream(
 
     knowledge_graph.set_repo_id(request.repo_id)
     knowledge_graph.set_project_id(request.project_id)
+    repo_id = postgresql_db.get_repo_fullname(request.repo_id)  
+    request.repo_id = repo_id
 
     async def event_generator():
         async for chunk in chat_service.chat(request, mcp, session, postgresql_db):

@@ -1,6 +1,7 @@
 import logging
 from fastapi import requests
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 
 logger = logging.getLogger("chatbot.exceptions")
 
@@ -78,4 +79,11 @@ def unhandled_exception_handler(request: requests.Request, exc: Exception):
     return JSONResponse(
         status_code=500,
         content={"error": "internal_error", "message": "An unexpected error occurred."},
+    )
+
+def validation_exception_handler(request: requests.Request, exc: RequestValidationError):
+    logger.error(f"422 Validation Error on {request.url.path}: {exc.errors()}")
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()},
     )

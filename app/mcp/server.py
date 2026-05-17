@@ -14,7 +14,6 @@ from app.mcp.tools.embedding import register as register_embedding_tools
 from app.mcp.tools.retrieval import register as register_kg_tools
 from app.mcp.tools.reranker import register as register_reranker_tools
 from app.mcp.tools.semantic_search import register as register_semantic_search_tools
-from app.mcp.tools.cluster import register as register_cluster_tools
 from app.mcp.tools.scope_check import register as register_scope_check_tools
 from app.mcp.tools.query_reformulator import register as register_query_reformulator_tools
 from app.mcp.tools.context_format import register as register_context_format_tools
@@ -23,7 +22,6 @@ register_embedding_tools(mcp)
 register_reranker_tools(mcp)
 register_kg_tools(mcp)
 register_semantic_search_tools(mcp)
-register_cluster_tools(mcp)
 register_scope_check_tools(mcp)
 register_query_reformulator_tools(mcp)
 register_context_format_tools(mcp)

@@ -60,7 +60,7 @@ class ChatService:
         # limit = 100
         # cost = 2 if request.think else 1
         # if daily_usage + cost > limit:
-        #     yield ChunkStream(chunks="Daily quota exceeded.", type="error")
+        #     yield ChunkStream(content="Daily quota exceeded.", type="error", error="Daily quota exceeded.")
         #     return
 
         is_first_turn = False
@@ -123,7 +123,8 @@ class ChatService:
             logger.info("guardrail_result", extra={"Decision": guardrail.get("decision")})
 
             if guardrail.get("decision") == "REJECTED":
-                yield ChunkStream(chunks=guardrail.get("reason", "Query rejected."), type="error")
+                reason = guardrail.get("reason", "Query rejected.")
+                yield ChunkStream(content=reason, type="text", error=reason)
                 return
             
         
@@ -131,7 +132,12 @@ class ChatService:
             try:
                 search_result = await mcp.call_tool(
                     "vector_search",
-                    {"query_text": retrieval_query, "top_k": 10, "repo_id": request.repo_id},
+                    {
+                        "query_text": retrieval_query,
+                        "top_k": 10,
+                        "repo_id": request.repo_id,
+                        "project_id": request.project_id
+                    },
                 )
             except Exception as e:
                 raise KGRetrievalException(f"Knowledge graph retrieval failed: {str(e)}")
@@ -178,14 +184,15 @@ class ChatService:
                     if chunk is None:
                         continue
                     full_response += chunk
-                    yield ChunkStream(chunks=chunk, type="token")
+                    yield ChunkStream(content=chunk, type="text", session_id=request.session_id)
 
-                yield ChunkStream(chunks="", type="done")
+                yield ChunkStream(content="", type="done", session_id=request.session_id)
                 logger.info("chat_completed", extra={"Response_len": len(full_response), "SessionId": request.session_id, "UserId": request.user_id})
             except Exception as e:
                 raise LLMError(f"LLM processing failed: {str(e)}")
-        except Exception:
-            yield ChunkStream(chunks="An error occurred while processing your request.", type="error")
+        except Exception as e:
+            err_msg = f"An error occurred while processing your request: {str(e)}"
+            yield ChunkStream(content=err_msg, type="error", error=err_msg)
 
         finally:
             # ── Step 9: Save to Session ────────────────────────────────────
