@@ -1,9 +1,11 @@
 from pydantic import BaseModel
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 class ChunkStream(BaseModel):
-    chunks: str
+    content: str
     type: str
+    session_id: Optional[str] = None
+    error: Optional[str] = None
 
 class Response(BaseModel):
     chunks: List[ChunkStream]

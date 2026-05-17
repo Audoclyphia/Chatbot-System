@@ -85,8 +85,8 @@ async def validate_chat_request(
     user_id    = request.user_id
     project_id = request.project_id
     repo_id    = request.repo_id
-    if not user_id or not project_id or not repo_id:
-        raise ForbiddenException("user_id, project_id, and repo_id are required fields")
+    if not user_id or not project_id:
+        raise ForbiddenException("user_id and project_id are required fields")
     # ── 2. JWT sub must match the claimed user_id ──────────────────────────
     token_sub = token_payload.get("sub")
     if token_sub != user_id:
@@ -99,7 +99,8 @@ async def validate_chat_request(
     # ── 3. Project ownership ───────────────────────────────────────────────
     _validate_project_ownership(db, project_id, user_id)
     # ── 4. Repo → project membership ──────────────────────────────────────
-    _validate_repo_belongs_to_project(db, repo_id, project_id)
+    if repo_id and repo_id != "all":
+        _validate_repo_belongs_to_project(db, repo_id, project_id)
     logger.info(
         "Request validated: user_id=%s project_id=%s repo_id=%s",
         user_id, project_id, repo_id,

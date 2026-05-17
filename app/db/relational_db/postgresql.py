@@ -120,3 +120,29 @@ class PostgreSQLDB(RelationalDBBase):
     def get_chat_sessions(self, user_id: str) -> list:
         response = self.table("chatbot_sessions").select("*").eq("user_id", user_id).execute()
         return response.data if response.data else []
+
+    def get_chat_sessions_by_project(self, user_id: str, project_id: str, repo_id: str | None = None) -> list:
+        if repo_id:
+            response = (
+                self.table("chatbot_sessions")
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("project_id", project_id)
+                .eq("repo_id", repo_id)
+                .execute()
+            )
+        else:
+            response = (
+                self.table("chatbot_sessions")
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("project_id", project_id)
+                .execute()
+            )
+        return response.data if response.data else []
+
+    def get_repo_fullname(self, repo_id: str | None) -> str | None:
+        if not repo_id or repo_id == "all":
+            return None
+        response = self.table("repositories").select("full_name").eq("id", repo_id).maybe_single().execute()
+        return response.data["full_name"] if response.data else None

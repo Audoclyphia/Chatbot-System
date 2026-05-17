@@ -16,6 +16,8 @@ from app.core.exceptions import (
     unhandled_exception_handler,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
+from fastapi.exceptions import RequestValidationError
+from app.core.exceptions import validation_exception_handler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -55,6 +57,7 @@ app.add_middleware(LoggingMiddleware)
 app.add_middleware(RateLimitMiddleware, redis=None)  
 app.include_router(router)
 
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(ChatbotException, chatbot_exception_handler)
 app.add_exception_handler(UnauthorizedException, chatbot_exception_handler)
 app.add_exception_handler(ForbiddenException, chatbot_exception_handler)
