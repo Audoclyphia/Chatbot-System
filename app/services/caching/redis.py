@@ -29,7 +29,17 @@ class RedisCaching(CachingBase):
 
     async def get_session(self, session_id: str) -> dict:
         """Retrieve session data from Redis."""
-        return await self.redis_client.hgetall(session_id)
+        session_data = await self.redis_client.hgetall(session_id)
+        return session_data
+    
+    async def get_session_data(self, session_id: str) -> dict:
+        """Get session data along with history."""
+        session_data = await self.get_session(session_id)
+        if not session_data:
+            raise SessionNotFound(f"Session not found {session_id}")
+        history = await self.get_history(session_id)
+        session_data["history"] = history
+        return session_data
 
     async def set_session_title(self, session_id: str, title: str) -> None:
         """Set a title for a session in Redis."""
