@@ -197,11 +197,18 @@ class ChatService:
         finally:
             # ── Step 9: Save to Session ────────────────────────────────────
             await session.add_turn(request.session_id, request.query, full_response)
-
-            if is_first_turn and request.session_id:
-                title = await self._generate_title(request.query, full_response)
-                if title:
-                    await session.set_session_title(request.session_id, title, db=db)
+            if request.session_id:
+                try:
+                    if is_first_turn:
+                        title = await self._generate_title(request.query, full_response)
+                        if title:
+                            await session.set_session_title(request.session_id, title, db=db)
+                    await session.persist_session(request.session_id, db)
+                except Exception:
+                    logger.exception(
+                        "failed_to_persist_session",
+                        extra={"SessionId": request.session_id, "UserId": request.user_id},
+                    )
             
             # await usage_repo.increment_usage(request.user_id, cost)
             logger.info("session_updated", extra={"SessionId": request.session_id, "UserId": request.user_id})

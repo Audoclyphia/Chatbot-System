@@ -29,15 +29,25 @@ async def lifespan(app: FastAPI):
     async def sweep_loop():
         try:
             while True:
-                persist_before_expiry_seconds = max(
+                sweep_interval_seconds = max(
                     1,
-                    min(10, settings.session_ttl_seconds // 5),
+                    min(
+                        settings.session_sweep_interval_seconds,
+                        max(1, settings.session_ttl_seconds // 2),
+                    ),
+                )
+                persist_before_expiry_seconds = max(
+                    2,
+                    min(
+                        settings.session_ttl_seconds - 1,
+                        sweep_interval_seconds * 2,
+                    ),
                 )
                 await session_service.sweep_expiring_sessions(
                     postgresql_db,
                     persist_before_expiry_seconds=persist_before_expiry_seconds,
                 )
-                await asyncio.sleep(settings.session_sweep_interval_seconds)
+                await asyncio.sleep(sweep_interval_seconds)
         except asyncio.CancelledError:
             return
 

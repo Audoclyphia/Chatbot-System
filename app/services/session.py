@@ -22,6 +22,9 @@ class SessionService:
 
     async def get_session(self, session_id: str):
         return await self.redis_caching.get_session(session_id)
+    
+    async def get_session_data(self, session_id: str):
+        return await self.redis_caching.get_session_data(session_id)
 
     async def set_session_title(
         self,
@@ -38,7 +41,7 @@ class SessionService:
         data = {
             "session_id": session_id,
             "user_id": user_id, 
-            "project_id": project_id
+            "project_id": project_id,
         }
         await self.redis_caching.create_session(session_id, data)
         
@@ -65,6 +68,7 @@ class SessionService:
                 session_id,
                 user_id=session_data.get("user_id"),
                 project_id=session_data.get("project_id"),
+                repo_id=session_data.get("repo_id"),
                 title=session_data.get("title"),
             )
 
@@ -99,6 +103,7 @@ class SessionService:
                 continue
             if ttl <= effective_threshold:
                 await self.persist_session(session_id, db)
+            if ttl <= 1:
                 await self.redis_caching.delete_session(session_id)
 
     async def get_history(self, session_id: str, limit_messages: int | None = None):

@@ -57,7 +57,7 @@ def chatbot_exception_handler(request: requests.Request, exc: ChatbotException):
         "chatbot_exception",
         extra={
             "error_code": exc.error_code,
-            "message": exc.message,
+            "error_message": exc.message,
             "path": request.url.path,
             "status_code": exc.status_code,
         },

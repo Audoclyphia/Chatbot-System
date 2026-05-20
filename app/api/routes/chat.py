@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from app.models.request import ChatRequest, SessionRequest
@@ -11,6 +12,7 @@ from app.core.auth import get_current_user
 from app.core.exceptions import SessionNotFound, ForbiddenException
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+logger = logging.getLogger("chatbot.http")
 
 @router.post("/stream")
 async def chat_stream(
@@ -23,9 +25,12 @@ async def chat_stream(
     knowledge_graph = Depends(get_knowledge_graph)
 ):
     """Endpoint for streaming chat responses."""
+
+    if _auth.get("sub") != request.user_id:
+        raise ForbiddenException("Authenticated user does not match the user_id in the request")
     
     if request.repo_id == "all":
-        request.repo_id = None
+        request.repo_id = "None"
 
     if not request.session_id:
         session_request = SessionRequest(
@@ -36,10 +41,12 @@ async def chat_stream(
         session_data = await session.create_session(session_request.user_id, session_request.project_id, session_request.repo_id)
         request.session_id = session_data.get("session_id")
 
-    knowledge_graph.set_repo_id(request.repo_id)
+    if request.repo_id != "None":
+        repo_id = postgresql_db.get_repo_fullname(request.repo_id)  
+        knowledge_graph.set_repo_id(request.repo_id)
+        request.repo_id = repo_id
+
     knowledge_graph.set_project_id(request.project_id)
-    repo_id = postgresql_db.get_repo_fullname(request.repo_id)  
-    request.repo_id = repo_id
 
     async def event_generator():
         async for chunk in chat_service.chat(request, mcp, session, postgresql_db):
@@ -56,19 +63,21 @@ async def get_history(
     token_payload = Depends(get_current_user),
 ):
     try:
-        session_data = await session.get_session(session_id)
-        if not session_data:
-            raise SessionNotFound(f"Session not found {session_id}")
-        if session_data.get("user_id") != token_payload.get("sub"):
-            raise ForbiddenException("Session does not belong to the authenticated user")
+        session_data = await session.get_session(session_id) # history messages + session_info
+        # if session_data and session_data.get("user_id") != token_payload.get("sub"):
+        #     raise ForbiddenException("Session does not belong to the authenticated user")
+        if session_data:
+            history = await session.get_history(session_id, limit_messages=limit)
+            if not history:
+                raise SessionNotFound(f"Session not found {session_id}")
+            return {"history": history}
+        else:
+            history = postgresql_db.get_history_messages(session_id, limit=limit)
+            return {"history": history}     
     except ForbiddenException:
         raise SessionNotFound(f"Session not found {session_id}")
     except SessionNotFound:
         raise
-    history = await session.get_history(session_id, limit_messages=limit)
-    if not history:
-        history = postgresql_db.get_history_messages(session_id, limit=limit)
-    return {"history": history}
 
 @router.delete("/history/{session_id}")
 async def delete_session(
@@ -79,12 +88,15 @@ async def delete_session(
 ):
     try:
         session_data = await session.get_session(session_id)
-        if not session_data:
-            raise SessionNotFound(f"Session not found {session_id}")
-        if session_data.get("user_id") != token_payload.get("sub"):
-            raise ForbiddenException("Session does not belong to the authenticated user")
+        if session_data:
+            history = await session.get_history(session_id, limit_messages=0)
+            if not history:
+                history = postgresql_db.get_history_messages(session_id, limit=0)
+                if not history:
+                    raise SessionNotFound(f"Session not found {session_id}")
+        else:
+            await session.delete_chat(session_id, db=postgresql_db)
     except (SessionNotFound, ForbiddenException):
         raise SessionNotFound(f"Session not found {session_id}")
-    await session.delete_chat(session_id, db=postgresql_db)
     return {"message": f"Chat history for session {session_id} has been deleted."}
         
