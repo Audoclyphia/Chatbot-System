@@ -9,7 +9,7 @@ from app.models.request import ChatRequest
 from app.models.response import ChunkStream
 from app.db.relational_db.postgresql import PostgreSQLDB
 import logging
-from app.core.exceptions import LLMError, KGRetrievalException, GuardrailRejected, MCPConnectionError, ChatbotException, DatabaseError, RateLimitExceeded
+from app.core.exceptions import LLMError, KGRetrievalException, GuardrailRejected, ForbiddenException, DatabaseError
 
 logger = logging.getLogger("chatbot.pipeline")
 
@@ -69,6 +69,14 @@ class ChatService:
             # ── Step 0: Session History ────────────────────────────────────
             if request.session_id:
                 session_data = await session.get_session(request.session_id)
+                if session_data:
+                    if session_data.get("user_id") != request.user_id:
+                        raise ForbiddenException("Session does not belong to the authenticated user")
+                else:
+                    db_session = db.get_session(request.session_id)
+                    if db_session and db_session.get("user_id") != request.user_id:
+                        raise ForbiddenException("Session does not belong to the authenticated user")
+                
                 history: List[Dict[str, str]] = await session.get_history(
                     request.session_id,
                     limit_messages=self.settings.history_max_messages,
@@ -125,6 +133,7 @@ class ChatService:
             if guardrail.get("decision") == "REJECTED":
                 reason = guardrail.get("reason", "Query rejected.")
                 yield ChunkStream(content=reason, type="text", error=reason)
+                full_response = reason
                 return
             
         

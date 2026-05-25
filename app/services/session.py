@@ -10,7 +10,7 @@ class SessionService:
 
     async def create_session(self, user_id: str, project_id: str, repo_id: str):
         # Generate a unique ID for every new chat
-        session_id = f"session:{uuid.uuid4().hex}"
+        session_id = f"session:{str(uuid.uuid4())}"
         data = {
             "session_id": session_id,
             "user_id": user_id, 
@@ -49,14 +49,15 @@ class SessionService:
         if db_history:
             await self.redis_caching.rehydrate_history(session_id, db_history)
 
-    async def delete_session(self, session_id: str, db: Optional[PostgreSQLDB] = None):
+    async def delete_session(self, session_id: str, user_id: Optional[str] = None, db: Optional[PostgreSQLDB] = None):
         if db:
             await self.persist_session(session_id, db)
 
-        await self.redis_caching.delete_session(session_id)
+        await self.redis_caching.delete_session(session_id, user_id=user_id)
 
-    async def delete_chat(self, session_id: str, db: PostgreSQLDB):
-            await self.redis_caching.delete_session(session_id)
+    async def delete_chat(self, session_id: str, user_id: Optional[str] = None, db: Optional[PostgreSQLDB] = None):
+        await self.redis_caching.delete_session(session_id, user_id=user_id)
+        if db:
             db.delete_chat(session_id)
 
     async def persist_session(self, session_id: str, db: PostgreSQLDB):

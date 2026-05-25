@@ -32,6 +32,9 @@ async def chat_stream(
     if request.repo_id == "all":
         request.repo_id = "None"
 
+    if request.session_id and not request.session_id.startswith("session:"):
+        request.session_id = f"session:{request.session_id}"
+
     if not request.session_id:
         session_request = SessionRequest(
             user_id=request.user_id,
@@ -62,16 +65,24 @@ async def get_history(
     postgresql_db = Depends(get_postgresql_db),
     token_payload = Depends(get_current_user),
 ):
+    if session_id and not session_id.startswith("session:"):
+        session_id = f"session:{session_id}"
+        
     try:
         session_data = await session.get_session(session_id) # history messages + session_info
-        # if session_data and session_data.get("user_id") != token_payload.get("sub"):
-        #     raise ForbiddenException("Session does not belong to the authenticated user")
         if session_data:
+            if session_data.get("user_id") != token_payload.get("sub"):
+                raise ForbiddenException("Session does not belong to the authenticated user")
             history = await session.get_history(session_id, limit_messages=limit)
             if not history:
                 raise SessionNotFound(f"Session not found {session_id}")
             return {"history": history}
         else:
+            db_session = postgresql_db.get_session(session_id)
+            if not db_session:
+                raise SessionNotFound(f"Session not found {session_id}")
+            if db_session.get("user_id") != token_payload.get("sub"):
+                raise ForbiddenException("Session does not belong to the authenticated user")
             history = postgresql_db.get_history_messages(session_id, limit=limit)
             return {"history": history}     
     except ForbiddenException:
@@ -86,17 +97,27 @@ async def delete_session(
     postgresql_db = Depends(get_postgresql_db),
     token_payload = Depends(get_current_user),
 ):
+    if session_id and not session_id.startswith("session:"):
+        session_id = f"session:{session_id}"
+        
     try:
         session_data = await session.get_session(session_id)
         if session_data:
+            if session_data.get("user_id") != token_payload.get("sub"):
+                raise ForbiddenException("Session does not belong to the authenticated user")
             history = await session.get_history(session_id, limit_messages=0)
             if not history:
                 history = postgresql_db.get_history_messages(session_id, limit=0)
                 if not history:
                     raise SessionNotFound(f"Session not found {session_id}")
         else:
-            await session.delete_chat(session_id, db=postgresql_db)
+            db_session = postgresql_db.get_session(session_id)
+            if not db_session:
+                raise SessionNotFound(f"Session not found {session_id}")
+            if db_session.get("user_id") != token_payload.get("sub"):
+                raise ForbiddenException("Session does not belong to the authenticated user")
+        
+        await session.delete_chat(session_id, user_id=token_payload.get("sub"), db=postgresql_db)
     except (SessionNotFound, ForbiddenException):
         raise SessionNotFound(f"Session not found {session_id}")
     return {"message": f"Chat history for session {session_id} has been deleted."}
-        

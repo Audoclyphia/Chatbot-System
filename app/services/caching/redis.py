@@ -25,7 +25,19 @@ class RedisCaching(CachingBase):
         await self.redis_client.expire(session_id, self.session_ttl_seconds)
         
         if user_id:
-            await self.redis_client.sadd(f"user:{user_id}:sessions", session_id)
+            key = f"user:{user_id}:sessions"
+            score = datetime.now(timezone.utc).timestamp()
+            await self.redis_client.zadd(key, {session_id: score})
+            
+            # Enforce limit of 50 active sessions
+            count = await self.redis_client.zcard(key)
+            if count > 50:
+                to_remove = count - 50
+                removed_sessions = await self.redis_client.zrange(key, 0, to_remove - 1)
+                if removed_sessions:
+                    await self.redis_client.zremrangebyrank(key, 0, to_remove - 1)
+                    for sid in removed_sessions:
+                        await self.redis_client.delete(sid, f"{sid}:history")
 
     async def get_session(self, session_id: str) -> dict:
         """Retrieve session data from Redis."""
@@ -48,16 +60,16 @@ class RedisCaching(CachingBase):
         await self.redis_client.hset(session_id, mapping={"title": title})
         await self.redis_client.expire(session_id, self.session_ttl_seconds)
     
-    async def delete_session(self, session_id: str):
+    async def delete_session(self, session_id: str, user_id: str = None):
         """Delete a session from Redis and history."""
-        session_data = await self.get_session(session_id)
-        if not session_data:
-            return
-        user_id = session_data.get("user_id")
+        if not user_id:
+            session_data = await self.get_session(session_id)
+            user_id = session_data.get("user_id") if session_data else None
+
         await self.redis_client.delete(session_id, f"{session_id}:history")
         
         if user_id:
-            await self.redis_client.srem(f"user:{user_id}:sessions", session_id)
+            await self.redis_client.zrem(f"user:{user_id}:sessions", session_id)
 
     async def add_turn(self, session_id: str, user_msg: str, assistant_msg: str):
         """Add a turn (user and assistant messages) to the session history."""
@@ -141,12 +153,15 @@ class RedisCaching(CachingBase):
     
     async def get_sessions_by_user(self, user_id: str) -> list:
         """Retrieve all sessions for a given user."""
-        session_ids = await self.redis_client.smembers(f"user:{user_id}:sessions")
+        session_ids = await self.redis_client.zrevrange(f"user:{user_id}:sessions", 0, -1)
         sessions = []
         for sid in session_ids:
             data = await self.get_session(sid)
             if data:
                 sessions.append(data)
+            else:
+                # Lazy deletion of expired sessions from the user's set
+                await self.redis_client.zrem(f"user:{user_id}:sessions", sid)
         return sessions
 
     async def cache_result(self, text: str, result: str, expire_seconds: int = 3600):
