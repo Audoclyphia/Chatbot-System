@@ -1,0 +1,42 @@
+# Python cache
+__pycache__/
+**/__pycache__
+*.py[cod]
+*$py.class
+*.hprof
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual envs
+.venv/
+venv/
+venv311/
+**/.venv
+**/venv
+env/
+ENV/
+
+# HuggingFace cache
+.cache
+huggingface
+
+# Git
+.git
+**/.git
+.github
+
+# Local env
+.env
+.env.*
+!.env.example
+
+# Windows lock files (we generate them in Docker)
+requirements.lock
+
+# Docker and OS specific
+.dockerignore
+Dockerfile
+docker-compose.yml
+.DS_Store
+Thumbs.db

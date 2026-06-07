@@ -18,6 +18,11 @@ langchain_neo4j
 FlagEmbedding
 redis
 redis[hiredis]
-supabase
+supabase==2.30.0
 python-json-logger
 python-jose[cryptography]
+
+# ---- Compatibility Fixes ----
+pyarrow>=14.0.1,<16.0.0
+datasets>=2.18.0,<3.0.0
+numpy<2.0.0
