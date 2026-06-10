@@ -172,6 +172,32 @@ class KG_tools:
             }
         except Exception as e:
             return {"status": "fail", "error": str(e)}
+        
+    def get_cluster_summaries(repo_id: str, project_id: str) -> Dict[str, Any]:
+        try:
+            kg = get_settings().get_knowledge_graph()
+            if repo_id:
+                kg.set_repo_id(repo_id)
+            extra = ""
+            if repo_id and repo_id != "all":
+                extra = "AND c.repo_id = $repo_id"
+            summaries = kg.kg.query(
+                f"""
+                MATCH (c)
+                WHERE 
+                    c.kind = 'CLUSTER' AND
+                    c.project_id = $project_id
+                    {extra}
+                RETURN c.summary_purpose AS summary
+                """,
+                params={"repo_id": repo_id, "project_id": project_id},
+            )
+            return {
+                "status": "pass",
+                "clusters": summaries,
+            }
+        except Exception as e:
+            return {"status": "fail", "error": str(e)}
 
 
 def register(mcp):
@@ -230,3 +256,13 @@ def register(mcp):
             repo_id: Optional repository ID to filter by
         """
         return KG_tools.get_related_nodes(node_uris, relation_types, repo_id)
+    
+    @mcp.tool()
+    def get_cluster_summaries(repo_id: str, project_id: str) -> Dict[str, Any]:
+        """
+        Fetch summaries of all clusters in a given repository.
+        Args:
+            repo_id: The ID of the repository to fetch cluster summaries for.
+            project_id: The ID of the project to filter clusters by.
+        """
+        return KG_tools.get_cluster_summaries(repo_id, project_id)

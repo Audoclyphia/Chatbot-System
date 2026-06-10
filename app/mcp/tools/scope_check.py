@@ -8,7 +8,7 @@ from app.mcp.prompts.guardrail_prompt import GUARDRAIL_PROMPT
 
 def register(mcp):
     @mcp.tool()
-    async def scope_check(query: str) -> Dict[str, str]:
+    async def scope_check(query: str, repo_context: str = "") -> Dict[str, str]:
         """Call the guardrail prompt on the MCP server and parse its JSON output.
 
         The guardrail prompt returns a plain-text JSON object like:
@@ -29,7 +29,8 @@ def register(mcp):
             so guardrail failures do not allow off-scope queries through.
         """
         try:
-            prompt_text = GUARDRAIL_PROMPT.format(query=query)
+            context_line = f"\n\nREPOSITORY CONTEXT (brief summary):\n{repo_context}" if repo_context else ""
+            prompt_text = GUARDRAIL_PROMPT.format(query=query) + context_line
 
             llm = get_settings().get_llm()
             timeout_sec = float(os.getenv("GUARDRAIL_TIMEOUT_SEC", "8"))

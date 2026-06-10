@@ -1,5 +1,6 @@
 from typing import AsyncIterator, List, Dict, Any
 import json
+import asyncio
 
 from app.services.mcp_client import MCPClient
 from app.services.session import SessionService
@@ -105,28 +106,41 @@ class ChatService:
             is_first_turn = not history
 
             retrieval_query = request.query
-            
-            # ── Step 1: Reformulate Query ──────────────────────────────────
-            rewrite_result = await mcp.call_tool(
-                "query_reformulator",
-                {
-                    "query": request.query,
-                    "history": history,
-                    "max_turns": 5,
-                }
-            )
-            retrieval_query = rewrite_result.get("rewritten_query", request.query)
 
-            # ── Step 2: Guardrail ──────────────────────────────────────────
-            try:
-                guardrail = await mcp.call_tool(
+            # Get repo summary for guardrail context
+            repo_context = ""
+            if is_first_turn and request.repo_id and request.repo_id != "None":
+                repo_summary = await mcp.call_tool(
+                    "get_cluster_summaries",
+                    {"repo_id": request.repo_id, "project_id": request.project_id}
+                )
+                if repo_summary.get("status") == "pass":
+                    summaries = repo_summary.get("clusters", [])
+                    repo_context = " ".join([s.get("summary", "")[:200] for s in summaries])
+                    logger.info("repo_context_fetched", extra={"RepoId": request.repo_id, "Context_len": len(repo_context)})
+                else:
+                    logger.warning("failed_to_fetch_repo_context", extra={"RepoId": request.repo_id})
+
+            # Run query reformulation and guardrail checks in parallel; they are independent.
+            rewrite_result, guardrail = await asyncio.gather(
+                mcp.call_tool(
+                    "query_reformulator",
+                    {
+                        "query": request.query,
+                        "history": history,
+                        "max_turns": 5,
+                    }
+                ),
+                mcp.call_tool(
                     "scope_check",
                     {
-                        "query": request.query
+                        "query": request.query,
+                        "repo_context": repo_context
                     }
-                )
-            except Exception as e:
-                raise GuardrailRejected(f"Guardrail check failed: {str(e)}")
+                ),
+            )
+
+            retrieval_query = rewrite_result.get("rewritten_query", request.query)
 
             logger.info("guardrail_result", extra={"Decision": guardrail.get("decision")})
 
@@ -135,7 +149,6 @@ class ChatService:
                 yield ChunkStream(content=reason, type="text", error=reason)
                 full_response = reason
                 return
-            
         
             # ── Step 3: Semantic Search ────────────────────────────────────
             try:
