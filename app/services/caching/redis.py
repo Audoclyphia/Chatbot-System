@@ -29,6 +29,10 @@ class RedisCaching(CachingBase):
             score = datetime.now(timezone.utc).timestamp()
             await self.redis_client.zadd(key, {session_id: score})
             
+            # It should live slightly longer than individual sessions 
+            # (e.g., 1 day or 7 days) so inactive users are completely wiped.
+            await self.redis_client.expire(key, 86400 * 7) 
+            
             # Enforce limit of 50 active sessions
             count = await self.redis_client.zcard(key)
             if count > 50:
@@ -70,6 +74,11 @@ class RedisCaching(CachingBase):
         
         if user_id:
             await self.redis_client.zrem(f"user:{user_id}:sessions", session_id)
+        else:
+            # If the session already expired in Redis, look through all user session trackers 
+            # to remove this dead reference so it stops showing up in the user's active list.
+            async for user_key in self.redis_client.scan_iter(match="user:*:sessions"):
+                await self.redis_client.zrem(user_key, session_id)
 
     async def add_turn(self, session_id: str, user_msg: str, assistant_msg: str):
         """Add a turn (user and assistant messages) to the session history."""
