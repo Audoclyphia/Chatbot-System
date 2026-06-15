@@ -1,3 +1,4 @@
+import os
 import time
 from fastapi import Request, Response
 from app.services.caching.redis import RedisCaching
@@ -13,6 +14,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.cache = RedisCaching() or redis
 
     async def dispatch(self, request: Request, call_next):
+        # Check if rate limiting is explicitly disabled
+        if os.getenv("ENABLE_RATE_LIMIT", "true").lower() == "false":
+            return await call_next(request)
+
         # rate limit the /chat endpoint only
         if not request.url.path.startswith("/chat"):
             return await call_next(request)

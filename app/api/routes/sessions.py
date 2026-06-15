@@ -16,22 +16,6 @@ async def create_session(
 ):
     return await session.create_session(session_request.user_id, session_request.project_id, session_request.repo_id)
 
-@router.get("/{session_id}")
-async def get_session(
-    session_id: str,
-    session = Depends(get_session_service),
-    token_payload: dict = Depends(get_current_user),
-):
-    try:
-        session_data = await session.get_session(session_id)
-        if not session_data:
-            raise SessionNotFound(f"Session not found {session_id}")
-        if session_data.get("user_id") != token_payload.get("sub"):
-            raise ForbiddenException("Session does not belong to the authenticated user")
-        return session_data
-    except (SessionNotFound, ForbiddenException):
-        raise SessionNotFound(f"Session not found {session_id}")
-
 @router.get("/user")
 async def get_sessions_by_user(
     db = Depends(get_postgresql_db),
@@ -47,3 +31,19 @@ async def get_sessions_by_project(
     token_payload: dict = Depends(get_current_user),
 ):
     return db.get_chat_sessions_by_project(token_payload.get("sub"), project_id, repo_id)
+
+@router.get("/{session_id}")
+async def get_session(
+    session_id: str,
+    session = Depends(get_session_service),
+    token_payload: dict = Depends(get_current_user),
+):
+    try:
+        session_data = await session.get_session(session_id)
+        if not session_data:
+            raise SessionNotFound(f"Session not found {session_id}")
+        if session_data.get("user_id") != token_payload.get("sub"):
+            raise ForbiddenException("Session does not belong to the authenticated user")
+        return session_data
+    except (SessionNotFound, ForbiddenException):
+        raise SessionNotFound(f"Session not found {session_id}")

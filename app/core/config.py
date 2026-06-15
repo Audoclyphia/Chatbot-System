@@ -47,12 +47,12 @@ class Settings(BaseSettings):
     def get_llm(self) -> "LLMBase":
         """Lazy-load LLM service."""
         if self._llm_model is None:
-            # from src.services.llm.huggingface import HuggingFace
-            # self._llm_model = HuggingFace()
-            from app.services.llm.openrouter import OpenRouter
-            self._llm_model = OpenRouter()
-            # from src.services.llm.gemini import Gemini
-            # self._llm_model = Gemini()
+            if os.getenv("MOCK_LLM", "false").lower() == "true":
+                from app.services.llm.mock import MockLLM
+                self._llm_model = MockLLM()
+            else:
+                from app.services.llm.openrouter import OpenRouter
+                self._llm_model = OpenRouter()
         return self._llm_model
     
     def get_embed_model(self) -> "EmbeddingBase":
