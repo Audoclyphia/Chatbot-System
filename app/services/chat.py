@@ -195,6 +195,14 @@ class ChatService:
                 context_message = await mcp.call_tool("format_kg_context", {"nodes": final_nodes})
                 kg_context: str = context_message.get("kg_context", "")
 
+            # ── Step 6.5: Yield Intermediate Context for Evaluation ────────
+            if getattr(request, 'return_context', False):
+                context_data = {
+                    "retrieved_nodes": search_result.get("results", []),
+                    "reranked_nodes": final_nodes
+                }
+                yield ChunkStream(content=json.dumps(context_data), type="context", session_id=request.session_id)
+
             # ── Step 7: Prompt Build ───────────────────────────────────────
             full_query = f"{history_block}\n\n### CURRENT QUESTION:\n{request.query}" if history_block else retrieval_query
             prompt_messages = await mcp.get_prompt("system_prompt", {"kg_context": kg_context, "query": full_query})

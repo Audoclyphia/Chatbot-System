@@ -8,6 +8,7 @@ class ChatRequest(BaseModel):
     repo_id: Optional[str] = None
     session_id: Optional[str] = None
     think: bool
+    return_context: bool = True
 
 class SessionRequest(BaseModel):
     user_id: str

@@ -21,6 +21,8 @@ redis[hiredis]
 supabase==2.30.0
 python-json-logger
 python-jose[cryptography]
+pandas
+rapidfuzz
 
 # ---- Compatibility Fixes ----
 pyarrow>=14.0.1,<16.0.0
