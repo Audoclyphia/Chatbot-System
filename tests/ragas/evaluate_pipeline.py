@@ -146,7 +146,7 @@ async def evaluate_pipeline():
     
     # Judge LLM Setup
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
-    openrouter_model   = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.1-8b-instruct:free")
+    openrouter_model   = os.getenv("OPENROUTER_MODEL", "xiaomi/mimo-v2-flash")
 
     openrouter_client = OpenAI(
         api_key=openrouter_api_key,
