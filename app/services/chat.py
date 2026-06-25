@@ -226,19 +226,23 @@ class ChatService:
 
         finally:
             # ── Step 9: Save to Session ────────────────────────────────────
-            await session.add_turn(request.session_id, request.query, full_response)
-            if request.session_id:
-                try:
-                    if is_first_turn:
-                        title = await self._generate_title(request.query, full_response)
-                        if title:
-                            await session.set_session_title(request.session_id, title, db=db)
-                    await session.persist_session(request.session_id, db)
-                except Exception:
-                    logger.exception(
-                        "failed_to_persist_session",
-                        extra={"SessionId": request.session_id, "UserId": request.user_id},
-                    )
+            async def save_task():
+                await session.add_turn(request.session_id, request.query, full_response)
+                if request.session_id:
+                    try:
+                        if is_first_turn:
+                            title = await self._generate_title(request.query, full_response)
+                            if title:
+                                await session.set_session_title(request.session_id, title, db=db)
+                        await session.persist_session(request.session_id, db)
+                    except Exception:
+                        logger.exception(
+                            "failed_to_persist_session",
+                            extra={"SessionId": request.session_id, "UserId": request.user_id},
+                        )
+            
+            # Run the save task shielded from cancellation
+            await asyncio.shield(save_task())
             
             # await usage_repo.increment_usage(request.user_id, cost)
             logger.info("session_updated", extra={"SessionId": request.session_id, "UserId": request.user_id})
@@ -256,7 +260,7 @@ class ChatService:
         )
         try:
             llm = get_settings().get_llm()
-            raw = llm.call_json(prompt)
+            raw = await asyncio.to_thread(llm.call_json, prompt)
             start = raw.find("{")
             end = raw.rfind("}")
             if start == -1 or end == -1 or end <= start:

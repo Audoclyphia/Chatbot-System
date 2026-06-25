@@ -33,8 +33,8 @@ class SessionService:
         db: Optional[PostgreSQLDB] = None,
     ):
         await self.redis_caching.set_session_title(session_id, title)
-        # if db:
-        #     db.update_session_title(session_id, title)
+        if db:
+            db.update_session_title(session_id, title)
 
     async def rehydrate_session(self, session_id: str, user_id: str, project_id: str, db: PostgreSQLDB, limit: int = None):
         """Rehydrate a session from DB into Redis if it was deleted or expired."""

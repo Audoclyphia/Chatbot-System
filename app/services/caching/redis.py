@@ -21,27 +21,30 @@ class RedisCaching(CachingBase):
     async def create_session(self, session_id: str, data: dict):
         """Create a new session and track it for the user."""
         user_id = data.get("user_id")
-        await self.redis_client.hset(session_id, mapping=data)
-        await self.redis_client.expire(session_id, self.session_ttl_seconds)
+        pipe = self.redis_client.pipeline()
+        pipe.hset(session_id, mapping=data)
+        pipe.expire(session_id, self.session_ttl_seconds)
         
         if user_id:
             key = f"user:{user_id}:sessions"
             score = datetime.now(timezone.utc).timestamp()
-            await self.redis_client.zadd(key, {session_id: score})
+            pipe.zadd(key, {session_id: score})
             
             # It should live slightly longer than individual sessions 
             # (e.g., 1 day or 7 days) so inactive users are completely wiped.
-            await self.redis_client.expire(key, 86400 * 7) 
+            pipe.expire(key, 86400 * 7) 
+        
+        await pipe.execute()
             
-            # Enforce limit of 50 active sessions
-            count = await self.redis_client.zcard(key)
-            if count > 50:
-                to_remove = count - 50
-                removed_sessions = await self.redis_client.zrange(key, 0, to_remove - 1)
-                if removed_sessions:
-                    await self.redis_client.zremrangebyrank(key, 0, to_remove - 1)
-                    for sid in removed_sessions:
-                        await self.redis_client.delete(sid, f"{sid}:history")
+        # Enforce limit of 50 active sessions
+        count = await self.redis_client.zcard(key)
+        if count > 50:
+            to_remove = count - 50
+            removed_sessions = await self.redis_client.zrange(key, 0, to_remove - 1)
+            if removed_sessions:
+                await self.redis_client.zremrangebyrank(key, 0, to_remove - 1)
+                for sid in removed_sessions:
+                    await self.redis_client.delete(sid, f"{sid}:history")
 
     async def get_session(self, session_id: str) -> dict:
         """Retrieve session data from Redis."""
@@ -61,8 +64,10 @@ class RedisCaching(CachingBase):
         """Set a title for a session in Redis."""
         if not session_id or not title:
             return
-        await self.redis_client.hset(session_id, mapping={"title": title})
-        await self.redis_client.expire(session_id, self.session_ttl_seconds)
+        pipe = self.redis_client.pipeline()
+        pipe.hset(session_id, mapping={"title": title})
+        pipe.expire(session_id, self.session_ttl_seconds)
+        await pipe.execute()
     
     async def delete_session(self, session_id: str, user_id: str = None):
         """Delete a session from Redis and history."""
@@ -103,13 +108,16 @@ class RedisCaching(CachingBase):
         )
         key = f"{session_id}:history"
 
-        await self.redis_client.rpush(key, user_turn, assistant_turn)
-        await self.redis_client.expire(session_id, self.session_ttl_seconds)
-        await self.redis_client.expire(key, self.session_ttl_seconds)
+        pipe = self.redis_client.pipeline()
+        pipe.rpush(key, user_turn, assistant_turn)
+        pipe.expire(session_id, self.session_ttl_seconds)
+        pipe.expire(key, self.session_ttl_seconds)
 
         if self.history_max_turns and self.history_max_turns > 0:
             max_items = self.history_max_turns * 2
-            await self.redis_client.ltrim(key, -max_items, -1)
+            pipe.ltrim(key, -max_items, -1)
+        
+        await pipe.execute()
 
     async def get_history(self, session_id: str, limit_messages: int | None = None) -> list:
         """Retrieve the session history from Redis."""
@@ -141,12 +149,15 @@ class RedisCaching(CachingBase):
             items.append(json.dumps(item))
             
         if items:
-            await self.redis_client.rpush(key, *items)
-            await self.redis_client.expire(key, self.session_ttl_seconds)
+            pipe = self.redis_client.pipeline()
+            pipe.rpush(key, *items)
+            pipe.expire(key, self.session_ttl_seconds)
             
             if self.history_max_turns and self.history_max_turns > 0:
                 max_items = self.history_max_turns * 2
-                await self.redis_client.ltrim(key, -max_items, -1)
+                pipe.ltrim(key, -max_items, -1)
+            
+            await pipe.execute()
 
     async def list_sessions(self) -> list[str]:
         """List active session keys (excluding history keys)."""
