@@ -213,3 +213,4 @@ test_db_persistence.py
 implementaion_plan.md
 logic_review_report.md
 infrastructure_plan.md
+*.csv

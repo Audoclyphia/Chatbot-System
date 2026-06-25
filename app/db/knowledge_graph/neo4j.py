@@ -313,7 +313,7 @@ class Neo4jKnowledgeGraph(KnowledgeGraphBase):
 
     def query(self, cypher: str, params: Dict[str, Any] = None):
         resolved_repo_id = self._resolve_repo_id(params.get("repo_id") if params else None)
-        params["repo_id"] = resolved_repo_id
+        # params["repo_id"] = resolved_repo_id
         return self.kg.query(cypher, params)
 
     def get_node_details(self, node_uri: str, repo_id: Optional[str] = None) -> Optional[Node]:

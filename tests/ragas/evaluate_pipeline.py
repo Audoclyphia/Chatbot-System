@@ -2,6 +2,7 @@ import asyncio
 import pandas as pd
 import json
 import os
+from pathlib import Path
 from openai import OpenAI
 from datasets import Dataset
 
@@ -19,145 +20,173 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from app.services.chat import ChatService
 from app.models.request import ChatRequest
 from app.services.mcp_client import MCPClient
-from app.services.session import SessionService
-from app.db.relational_db.postgresql import PostgreSQLDB
+
+# ── Evaluation-mode stubs ─────────────────────────────────────────────────────
+# These replace the real SessionService and PostgreSQLDB so that evaluation
+# focuses solely on retrieval quality and LLM response — no Redis/PostgreSQL
+# connections are made, no messages are stored, and no title-generation LLM
+# calls are triggered.
+
+class _NoOpSessionService:
+    """Satisfies ChatService's session interface without touching Redis."""
+    async def get_session(self, *a, **kw):         return None
+    async def get_history(self, *a, **kw):         return []
+    async def rehydrate_session(self, *a, **kw):   pass
+    async def add_turn(self, *a, **kw):            pass
+    async def persist_session(self, *a, **kw):     pass
+    async def set_session_title(self, *a, **kw):   pass
+
+class _NoOpDB:
+    """Satisfies ChatService's DB interface without touching PostgreSQL."""
+    def get_session(self, *a, **kw):               return None
+    def get_history_messages(self, *a, **kw):      return []
+    def save_session(self, *a, **kw):              pass
+    def save_message(self, *a, **kw):              pass
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Per-node character budget: ~375 tokens — keeps the full RAGAS prompt well
+# within the judge LLM's context window (question + contexts + answer + rubric).
+_MAX_NODE_CHARS = 1500
+# Max nodes per sample — 5 × 1 500 chars ≈ 1 875 tokens, leaving plenty of
+# headroom for the rest of the RAGAS evaluation prompt.
+_MAX_CONTEXT_NODES = 5
+
 
 async def evaluate_pipeline():
     print("Loading testset...")
     try:
         testset_df = pd.read_csv("testset.csv")
     except FileNotFoundError:
-        print("testset.csv not found! Please run generate_ragas_testset.py first.")
+        print("testset.csv not found! Place the desired testset CSV at the project root named testset.csv.")
         return
 
     chat_service = ChatService()
     mcp_client = MCPClient()
-    
+
     print("Connecting to MCP Server via Stdio...")
     await mcp_client.connect_stdio(
         command="python",
         args=["-m", "app.mcp.server"],
         env={**os.environ},
     )
-    
-    session_service = SessionService()
-    db = PostgreSQLDB()
+
+    # No-op stubs: bypass Redis and PostgreSQL entirely during evaluation.
+    # ChatService's session_id guard already skips title-generation and
+    # persist_session when session_id is None — these stubs cover the remaining
+    # add_turn / get_history calls so no connection errors bleed into output.
+    session_service = _NoOpSessionService()
+    db = _NoOpDB()
 
     results_data = {
-        "question": [],
-        "answer": [],
-        "contexts": [],
-        "ground_truth": []
+        "user_input":         [],
+        "response":           [],
+        "retrieved_contexts": [],
+        "reference":          [],
     }
 
     print(f"Evaluating {len(testset_df)} questions...")
 
     try:
         for index, row in testset_df.iterrows():
-            # Fix: Extract strings using Ragas' updated column headers
-            question = row["user_input"]
+            question     = row["user_input"]
             ground_truth = row["reference"]
-            
-            print(f"[{index+1}/{len(testset_df)}] Q: {question}")
+
+            print(f"\n[{index+1}/{len(testset_df)}] Q: {question}")
 
             request = ChatRequest(
                 query=question,
                 user_id="4f23a799-61e4-4c36-b295-5efa8d2b63ff",
                 project_id="3e98aff8-18b8-4514-84d5-30dae5f1012a",
                 repo_id="Marcelino-10/test",
-                think=True,
-                return_context=True
+                think=False,        # no reranking — evaluates raw semantic search only
+                return_context=True,
+                # session_id intentionally omitted → ChatService skips all
+                # session history / title-generation / persist logic automatically
             )
 
             full_answer = ""
-            contexts = []
-
-            # try:
-            #     async for chunk in chat_service.chat(request, mcp_client, session_service, db):
-            #         if chunk.type == "context":
-            #             context_data = json.loads(chunk.content)
-            #             reranked_nodes = context_data.get("reranked_nodes", [])
-                        
-            #             # Extract text snippets safely
-            #             contexts = [
-            #                 node.get("code_snippet") or node.get("summary_purpose") or str(node) 
-            #                 for node in reranked_nodes
-            #             ]
-            #         elif chunk.type == "text":
-            #             full_answer += chunk.content
-            # except Exception as e:
-            #     print(f"Error during chat generation: {e}")
-            #     full_answer = "Error generating answer"
+            contexts: list[str] = []
 
             try:
                 async for chunk in chat_service.chat(request, mcp_client, session_service, db):
-                    # DEBUG: Print chunk types and raw structures to your console
-                    print(f"DEBUG CHUNK: type={getattr(chunk, 'type', None)} | content={getattr(chunk, 'content', '')[:100]}")
+                    print(f"  CHUNK type={getattr(chunk, 'type', None)} | {str(getattr(chunk, 'content', ''))[:80]}")
 
                     if chunk.type == "context":
                         context_data = json.loads(chunk.content)
-                        
-                        # Fallback key matching to safely intercept different naming schemas
-                        reranked_nodes = (
-                            context_data.get("reranked_nodes") or 
-                            context_data.get("nodes") or 
-                            context_data.get("context") or 
-                            []
-                        )
-                        
-                        # Extract string blocks defensively
+
+                        # Use only the semantic-search retrieved nodes (pre-reranking).
+                        # so this evaluation targets retrieval quality in isolation.
+                        raw_nodes = context_data.get("retrieved_nodes") or []
+
                         contexts = []
-                        for node in reranked_nodes:
+                        for node in raw_nodes[:_MAX_CONTEXT_NODES]:
                             if isinstance(node, dict):
-                                text_snippet = node.get("code_snippet") or node.get("summary_purpose") or node.get("text")
-                                if text_snippet:
-                                    contexts.append(text_snippet)
+                                # Prefer summary_purpose; fall back to code snippet
+                                text = (
+                                    node.get("summary_purpose")
+                                    or node.get("code_snippet")
+                                    or node.get("text")
+                                )
+                                if text:
+                                    contexts.append(text[:_MAX_NODE_CHARS])
                             else:
-                                contexts.append(str(node))
+                                contexts.append(str(node)[:_MAX_NODE_CHARS])
 
                     elif chunk.type == "text":
                         full_answer += chunk.content
+
             except Exception as e:
-                print(f"Error during chat generation: {e}")
+                print(f"  ⚠️  Error during chat generation: {e}")
                 full_answer = "Error generating answer"
 
-            # Fallback Validation Check: Prevents context metrics from absolute flatlining to 0
             if not contexts:
-                print(f"  ⚠️ Warning: No context was extracted for this item. Appending structural fallback placeholder.")
-                contexts = ["No code snippet context was successfully extracted from background system streams."]
+                print("  ⚠️  Warning: No context retrieved — appending placeholder.")
+                contexts = ["No code context was retrieved for this query."]
 
-            results_data["question"].append(question)
-            results_data["answer"].append(full_answer)
-            results_data["contexts"].append(contexts)
-            results_data["ground_truth"].append(ground_truth)
+            results_data["user_input"].append(question)
+            results_data["response"].append(full_answer)
+            results_data["retrieved_contexts"].append(contexts)
+            results_data["reference"].append(ground_truth)
 
     finally:
-        # Fix: Ensure background tasks are cleanly disassembled to stop AnyIO panics on exit
-        print("Safely disconnecting MCP Client channels...")
-        for close_method in ["close", "disconnect"]:
-            if hasattr(mcp_client, close_method):
-                method = getattr(mcp_client, close_method)
-                if asyncio.iscoroutinefunction(method):
-                    await method()
+        print("\nSafely disconnecting MCP Client...")
+        for _method_name in ["disconnect", "close"]:
+            if hasattr(mcp_client, _method_name):
+                _m = getattr(mcp_client, _method_name)
+                if asyncio.iscoroutinefunction(_m):
+                    await _m()
                     break
 
-    print("Running Ragas Evaluation Process...")
+    # ── Pre-RAGAS data dump ───────────────────────────────────────────────────
+    # Save collected answers + contexts BEFORE scoring so a RAGAS crash does not
+    # lose the data you already spent credits generating.
+    _script_dir   = Path(__file__).parent
+    pre_eval_path = _script_dir / "pre_eval_dump.csv"
+    pd.DataFrame({
+        "user_input":         results_data["user_input"],
+        "response":           results_data["response"],
+        "retrieved_contexts": [str(c) for c in results_data["retrieved_contexts"]],
+        "reference":          results_data["reference"],
+    }).to_csv(pre_eval_path, index=False)
+    print(f"Pre-RAGAS data dump saved → {pre_eval_path}")
+
+    # ── RAGAS scoring ─────────────────────────────────────────────────────────
+    print("\nRunning RAGAS Evaluation...")
     dataset = Dataset.from_dict(results_data)
-    
-    # Judge LLM Setup
+
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
-    openrouter_model   = os.getenv("OPENROUTER_MODEL", "xiaomi/mimo-v2-flash")
+    openrouter_model   = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-v4-flash")
 
     openrouter_client = OpenAI(
         api_key=openrouter_api_key,
-        base_url="https://openrouter.ai/api/v1"
+        base_url="https://openrouter.ai/api/v1",
     )
     eval_llm = llm_factory(openrouter_model, client=openrouter_client)
 
-    # Fix: Ensure judge embeddings cleanly possess the .embed_query function
     embedding_model_name = os.getenv("EMBEDDING_MODEL_NAME", "sentence-transformers/all-MiniLM-L6-v2")
-    lc_eval_embeddings = HuggingFaceEmbeddings(model_name=embedding_model_name)
-    eval_embeddings = LangchainEmbeddingsWrapper(lc_eval_embeddings)
+    lc_eval_embeddings   = HuggingFaceEmbeddings(model_name=embedding_model_name)
+    eval_embeddings      = LangchainEmbeddingsWrapper(lc_eval_embeddings)
 
     result = evaluate(
         dataset,
@@ -168,16 +197,17 @@ async def evaluate_pipeline():
             answer_relevancy,
         ],
         llm=eval_llm,
-        embeddings=eval_embeddings
+        embeddings=eval_embeddings,
     )
 
     print("\n================ Evaluation Results ================")
     print(result)
     print("====================================================")
-    
-    df = result.to_pandas()
-    df.to_csv("ragas_evaluation_results.csv", index=False)
-    print("Saved detailed results to ragas_evaluation_results.csv")
+
+    output_path = _script_dir / "ragas_evaluation_results.csv"
+    result.to_pandas().to_csv(output_path, index=False)
+    print(f"Saved detailed results → {output_path}")
+
 
 if __name__ == "__main__":
     asyncio.run(evaluate_pipeline())
