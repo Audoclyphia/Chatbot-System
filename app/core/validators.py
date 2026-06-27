@@ -28,12 +28,21 @@ def _validate_project_ownership(db: PostgreSQLDB, project_id: str, user_id: str)
         .maybe_single()
         .execute()
     )
+    member_in_project = (
+        db.table("project_members")
+        .select("user_id")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    member = member_in_project.data if member_in_project else None
     project = response.data if response else None
     if not project:
         raise ForbiddenException(
             f"Project '{project_id}' not found or access denied"
         )
-    if project["owner_id"] != user_id:
+    if project["owner_id"] != user_id and not member:
         raise ForbiddenException(
             f"Project '{project_id}' does not belong to the authenticated user"
         )

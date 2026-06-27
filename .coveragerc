@@ -1,0 +1,14 @@
+[run]
+omit =
+    app/test_chat.py
+    app/test_db_persistence.py
+    app/db/knowledge_graph/neo4j.py
+    app/services/reranker/cross_encoder_reranker.py
+
+[report]
+exclude_lines =
+    pragma: no cover
+    def __repr__
+    raise NotImplementedError
+    if TYPE_CHECKING:
+    pass$

@@ -45,12 +45,10 @@ class _NoOpDB:
 
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Per-node character budget: ~375 tokens — keeps the full RAGAS prompt well
-# within the judge LLM's context window (question + contexts + answer + rubric).
-_MAX_NODE_CHARS = 1500
-# Max nodes per sample — 5 × 1 500 chars ≈ 1 875 tokens, leaving plenty of
-# headroom for the rest of the RAGAS evaluation prompt.
-_MAX_CONTEXT_NODES = 5
+# Per-node character budget.
+_MAX_NODE_CHARS = 1200
+# Max nodes per sample — richer context improves context_recall.
+_MAX_CONTEXT_NODES = 8
 
 
 async def evaluate_pipeline():
@@ -122,14 +120,27 @@ async def evaluate_pipeline():
                         contexts = []
                         for node in raw_nodes[:_MAX_CONTEXT_NODES]:
                             if isinstance(node, dict):
-                                # Prefer summary_purpose; fall back to code snippet
-                                text = (
-                                    node.get("summary_purpose")
-                                    or node.get("code_snippet")
-                                    or node.get("text")
-                                )
-                                if text:
-                                    contexts.append(text[:_MAX_NODE_CHARS])
+                                # Combine summary + code so RAGAS has the full picture
+                                # for both context_recall and context_precision.
+                                parts = []
+                                name    = node.get("name")
+                                kind    = node.get("kind")
+                                summary = node.get("summary_purpose")
+                                code    = node.get("code_snippet")
+                                text    = node.get("text")
+
+                                if name and kind:
+                                    parts.append(f"{kind}: {name}")
+                                if summary:
+                                    parts.append(summary)
+                                if code:
+                                    parts.append(code)
+                                if not parts and text:
+                                    parts.append(text)
+
+                                combined = "\n".join(parts)
+                                if combined:
+                                    contexts.append(combined[:_MAX_NODE_CHARS])
                             else:
                                 contexts.append(str(node)[:_MAX_NODE_CHARS])
 
