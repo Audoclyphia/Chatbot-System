@@ -264,7 +264,13 @@ async def test_session_user_mismatch_raises_forbidden():
 # ── Test 20 ─────────────────────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_empty_search_results_uses_fallback_context():
-    """Empty search results → fallback kg_context string used."""
+    """
+    TC-CB-03-03 | Unit | ChatService.chat → fallback kg_context string
+
+    When vector search returns no results, the pipeline substitutes a fallback
+    context string and the LLM still produces a response; the stream terminates
+    normally with type='done'.
+    """
     format_called_with = {}
 
     async def _fake_call_tool(name, arguments=None):
@@ -273,6 +279,7 @@ async def test_empty_search_results_uses_fallback_context():
         if name == "query_reformulator":
             return {"rewritten_query": "login"}
         if name == "vector_search":
+            # Empty results — triggers fallback path
             return {"status": "pass", "results": []}
         if name == "format_kg_context":
             format_called_with["nodes"] = arguments.get("nodes") if arguments else None
@@ -298,9 +305,20 @@ async def test_empty_search_results_uses_fallback_context():
     req = _make_request()
 
     chunks = await _collect(service.chat(req, mcp, session, db))
-    # Should not error; fallback context used
     types = [c.type for c in chunks]
-    assert "error" not in types or any(c.type == "done" for c in chunks)
+
+    # The stream must terminate normally with a 'done' sentinel — never hang or
+    # raise an exception — even when the KG returned no matches.
+    assert "done" in types, \
+        f"Stream must terminate with type='done' even on empty KG results. Got: {types}"
+
+    # The LLM must still produce at least one text chunk (fallback context used)
+    assert "text" in types, \
+        f"LLM must still respond using the fallback context. Got: {types}"
+
+    # No hard error chunk should be emitted for an empty-results scenario
+    assert "error" not in types, \
+        f"An empty KG result must not produce an error chunk. Got: {types}"
 
 
 # ── Test 21 ─────────────────────────────────────────────────────────────────

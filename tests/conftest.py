@@ -11,6 +11,10 @@ import pytest
 import pytest_asyncio
 from jose import jwt
 
+# ── Load .env before any app import so DATABASE_URL etc. are visible ────────
+from dotenv import load_dotenv as _load_dotenv
+_load_dotenv(override=False)   # system env vars take precedence
+
 # ── Env setup before any app import ────────────────────────────────────────
 os.environ.setdefault("MOCK_LLM", "true")
 os.environ.setdefault("JWT_ACCESS_SECRET", "test-secret-key-for-tests")
